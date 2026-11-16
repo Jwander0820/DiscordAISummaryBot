@@ -269,7 +269,7 @@ pg_restore --exit-on-error --single-transaction --no-owner --no-privileges --dbn
 | 選項 | 行為 |
 | --- | --- |
 | `--table all` | 預設，全使用者資料表的全量新快照，不依賴 id 或主鍵 |
-| `--table history` | 原本兩張歷史表，保留增量同步模式 |
+| `--table history` | 只含 `summaries` 與 `deepfaker_events` 兩張歷史表，使用增量同步模式 |
 | `--table summaries`／`--table deepfaker_events` | 只同步指定表 |
 | `--mode incremental` | 僅 history／單張歷史表適用且為其預設，各表按本機最大 id 取得新增資料；all 禁用 |
 | `--mode upsert` | history／單表以 id 更新或加入；all 一律匯出全量新快照 |

@@ -50,7 +50,7 @@ Gemini 模型順序在 `discord_bot/integrations/gemini_client.py` 的 `SUMMARY_
 
 這三個 repository 的呼叫在專用 thread 執行，指令最多等 10 秒，逾時就略過等待並繼續回覆使用者，該筆紀錄視為未確認。PostgreSQL 連線啟用 client 端 TCP keepalive（閒置 30 秒後每 10 秒探測、3 次失敗即斷線），失聯的連線約一分鐘內報錯並進入上述冷卻重連；沒有對應的 env 開關。
 
-同步工具預設匯出所有使用者資料表到 SQLite，包含社群分享、出警事件及 guild 設定。`--table history` 保留原本兩張歷史表的增量同步。SQLite 不保存 PostgreSQL 原生結構，不能取代 pg_dump 備份。命令與模式見[開發與工具指南](development.md#歷史紀錄備份)。
+同步工具預設匯出所有使用者資料表到 SQLite，包含社群分享、出警事件及 guild 設定。`--table history` 只增量同步 `summaries` 與 `deepfaker_events` 兩張歷史表。SQLite 不保存 PostgreSQL 原生結構，不能取代 pg_dump 備份。命令與模式見[開發與工具指南](development.md#歷史紀錄備份)。
 
 ## 社群預覽與出警
 
@@ -78,7 +78,7 @@ Guild 管理者可用 `/社群預覽設定` 即時覆蓋全域預設，包括在
 
 分享歷史永久留在 DB，不保存正文或媒體。啟動時按各 guild 最近 N 天重建記憶體索引；期間只增量記錄，不逐次檢查期限、不排程清理。重啟前即使略超過 N 天仍可出警；長期不重啟時記憶體及判重範圍會增加。改設定會即時重建該 guild 快取。關閉時不記錄新分享，既有 DB 歷史保留；重開不回掃 Discord 歷史。
 
-出警 DB 工作在 worker 執行，連線重用；啟動恢復失敗／寫入故障時暫停出警並每 30 秒重試重建，正常時不輪詢。此恢復流程不依賴容器重啟排程。失聯期間未保存的事件不自動補寫；出警失敗不影響預覽送達與原訊息清理。分享歷史與出警設定不在現有兩表同步工具範圍內，需另做全庫備份。
+出警 DB 工作在 worker 執行，連線重用；啟動恢復失敗／寫入故障時暫停出警並每 30 秒重試重建，正常時不輪詢。此恢復流程不依賴容器重啟排程。失聯期間未保存的事件不自動補寫；出警失敗不影響預覽送達與原訊息清理。分享歷史、出警事件與出警設定包含在同步工具預設的全表匯出內；`--table history` 只含 `summaries` 與 `deepfaker_events`，不含這些表。
 
 出警月報沒有環境變數。每個伺服器預設停用，由該伺服器管理者用 `/社群月報設定` 同時指定頻道並啟用；哪些伺服器已啟用只記錄在 DB。月報設定與結算紀錄存在 `guild_social_monthly_report_settings`、`social_monthly_report_runs`，正式環境同樣需要持久 DB。行為說明見[社群預覽指南](social-preview.md#社群出警月報)。
 

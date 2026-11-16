@@ -1,13 +1,13 @@
 # DiscordAISummaryBot
 
-以 discord.py 建立的 Discord 機器人，提供 AI 摘要、對話問答、Threads／Facebook／Instagram 連結預覽，以及同頻道重複分享出警（含 X／Twitter）。
+以 discord.py 建立的 Discord 機器人，提供 AI 摘要、對話問答、Threads／Facebook／Instagram 連結預覽，以及重複分享出警（含 X／Twitter 與 YouTube）。
 
 ## 功能
 
 - Gemini 摘要與對話問答；部分角色問答可切換本地 LLM。
 - 三平台共用預覽卡片，依順序顯示前四項圖片／影片，保留留言與原連結。
 - 支援手動防雷及 Threads 原生局部防雷，伺服器可各別設定平台開關。
-- 「不看訊息警察」偵測同頻道重複分享，管理者可設定開關與載入天數；X／Twitter 只偵測出警，不製作預覽或刪改原留言。
+- 「不看訊息警察」偵測同頻道重複分享，管理者可設定開關與載入天數，也可指定頻道清單啟用跨頻道出警；X／Twitter 與 YouTube 只偵測出警，不製作預覽或刪改原留言。
 - 可選的出警月報：管理者指定頻道並啟用後，台北時間每月 1 日結算上月。
 - SQLite／PostgreSQL 紀錄、Discord／Gmail 通知、歷史備份及 Docker 部署。
 

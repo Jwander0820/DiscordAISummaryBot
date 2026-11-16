@@ -61,7 +61,7 @@ Cookie 是登入憑證，三平台分別設定。以下流程中的「重啟」�
 
 已設定 `THREADS_COOKIE` 時，短連結解析與貼文頁從第一個請求就使用 Cookie，優先載入對應環境初始值的保存檔。短連結逐跳檢查，只向 `https://www.threads.com` 發送 Cookie；拒絕 HTTP、外部主機與非貼文／分享路徑，不自動跟隨轉址。貼文沿用目標綁定與公開內容檢查，不另打匿名頁、embed 或 oEmbed。Cookie 不送到圖片／影片 CDN、Facebook 或 Instagram。登入 HTML 不寫入 `_threads_debug`。
 
-以上 Cookie 優先規則取代舊版「匿名失敗後才使用 Cookie」的流程；上方匿名貼文頁重試規則僅在未設定 Cookie 時適用。Cookie 短連結 429 依原等待規則最多重試一次，其他失敗直接回報；Cookie 貼文頁仍只請求一次。Cookie 更新僅在成功驗證的貼文回應保存，短連結的轉址回應不保存。Cookie 過期、429 或內容限制仍可能失敗，不自動降級匿名或重新登入。
+設定 Cookie 後不會先嘗試匿名抓取；上方匿名貼文頁重試規則僅在未設定 Cookie 時適用。Cookie 短連結 429 依原等待規則最多重試一次，其他失敗直接回報；Cookie 貼文頁仍只請求一次。Cookie 更新僅在成功驗證的貼文回應保存，短連結的轉址回應不保存。Cookie 過期、429 或內容限制仍可能失敗，不自動降級匿名或重新登入。
 
 Cookie 短連結診斷的 `share_statuses` 逐次列出 HTTP 請求結果（包含 share→share 轉址），`share_attempts` 為該清單長度；匿名路徑仍按整條轉址鏈的一次嘗試計數。貼文解析保留既有目標綁定與私人標記檢查，不代表網站每次都提供明確的公開狀態欄位。
 
@@ -81,16 +81,16 @@ Cookie 短連結診斷的 `share_statuses` 逐次列出 HTTP 請求結果（包�
 
 若看不到 Request Headers 的 Cookie，先確認已登入，保持 DevTools 開啟且停用快取後重新整理，再選一次主文件。操作位置可參考 [Chrome DevTools 官方 Network 文件](https://developer.chrome.com/docs/devtools/network/reference#headers)。不要使用 `document.cookie` 當完整來源，它不包含 HttpOnly Cookie。
 
-Cookie 相當於登入憑證，只保留在自己的環境設定與本機受保護的 Cookie 儲存檔；不要貼進聊天、log、截圖或 Git。登入備援不保證每篇都成功：過期、驗證挑戰、限流、需執行 JavaScript 或頁面格式變動仍會失敗。
+Cookie 相當於登入憑證，只保留在自己的環境設定與本機受保護的 Cookie 儲存檔；不要貼進聊天、log、截圖或 Git。帶 Cookie 抓取不保證每篇都成功：過期、驗證挑戰、限流、需執行 JavaScript 或頁面格式變動仍會失敗。
 
-觀看限制、登入驗證、限流與 Cookie 備援失敗時，bot 統一回覆「Threads預覽失敗 爛meta」並保留原訊息；通知行為見上方「異常訊息與 botlog」。
+觀看限制、登入驗證、限流與 Cookie 抓取失敗時，bot 統一回覆「Threads預覽失敗 爛meta」並保留原訊息；通知行為見上方「異常訊息與 botlog」。
 
 管理員可依 botlog 的原因處理：
 
 - `cookie_login_required`／「重新登入或驗證」：先在瀏覽器確認登入／驗證狀態，有需要時重新複製 Cookie、更新 `.env` 並套用設定。401／403 也可能是存取被拒，不能單憑狀態碼斷言 Cookie 已過期。
 - `cookie_rate_limited`／「暫時限制請求」：稍後再試，程式不會自動重試或切換帳號。
 - `cookie_no_content`／「仍無法取得」：沒有找到能對應這則貼文的資料，保留原連結供手動開啟。
-- `cookie_restricted_content`／「登入備援仍收到限制觀看頁」：請用提供 Cookie 的同一帳號在瀏覽器確認；這個狀態不會被誤報為 Cookie 過期。平台限制頁不再當成正文，會正常觸發備援。
+- `cookie_restricted_content`／「登入備援仍收到限制觀看頁」：請用提供 Cookie 的同一帳號在瀏覽器確認；這個狀態不會被誤報為 Cookie 過期。平台限制頁不會被當成正文。
 
 清空或移除 `THREADS_COOKIE` 並套用設定，就會恢復全程匿名抓取。
 
@@ -149,7 +149,16 @@ Instagram 優先自行抓取官方資料。先匿名讀取官方貼文頁；若�
 
 Cookie 只傳給 HTTPS `www.instagram.com` 的目標媒體 API，不跟隨轉址、不傳媒體 CDN 或第三方。登入回應須綁定原貼文 shortcode，且作者 `is_private=false` 才能轉發。Cookie 不保證所有貼文可取得；私人內容、驗證挑戰、限流及網站結構變動仍可能失敗。Log 出現 `checkpoint_required` 代表 Instagram 要求額外驗證，須先在瀏覽器完成 Instagram 驗證，再更新 Cookie；不會自動重試登入挑戰。
 
-### 社群預覽 log
+可先檢查格式（不發請求），再明確執行一次登入擷取診斷：
+
+```powershell
+.\.venv\Scripts\python.exe tools/diagnose_instagram_cookie.py 'https://www.instagram.com/p/貼文代碼/' --check-config
+.\.venv\Scripts\python.exe tools/diagnose_instagram_cookie.py 'https://www.instagram.com/p/貼文代碼/'
+```
+
+診斷只顯示固定結果及文字／媒體計數，不輸出 Cookie、正文或媒體網址，也不讀寫自動保存的 Cookie。格式有效不代表登入仍有效。請只將 Cookie 保存在自己的環境設定，不貼入聊天或提交到 Git。
+
+## 社群預覽 log
 
 進入預覽處理時，Threads、Facebook、Instagram 各記錄一行 INFO；X 與 YouTube 分別在偵測到有效 status／影片連結時記錄。沿用 console 與 `bot.log`。以下為虛構格式範例，名稱與大括號內的帳號／貼文代碼均為占位符，不對應真實訊息或可使用的貼文網址：
 
@@ -184,27 +193,18 @@ rg '某筆紀錄的trace_id' bot.log
 
 常態 log 可用貼連結行查看處理量，再用相同 `trace_id` 合併異常紀錄；WARNING 不是全量樣本，不可直接拿其筆數計算成功率。若維護時暫時將 logger 及對應 handler 調到 DEBUG，才可用完整 `fetch_complete` 統計來源成功率，避免把多階段 log 重複計數。`cookie_result=success` 只代表取得可用內容，是否有影片還須看 Cookie 階段的 `video_count`。`kk_result=not_attempted` 表示沒有呼叫 KK；`unavailable` 的詳細原因可用相同 `trace_id` 查看 KK 階段。`sent` 只代表 Discord 接受 V2 訊息，不能證明使用者端影片已播放成功。
 
-可先檢查格式（不發請求），再明確執行一次登入擷取診斷：
-
-```powershell
-.\.venv\Scripts\python.exe tools/diagnose_instagram_cookie.py 'https://www.instagram.com/p/貼文代碼/' --check-config
-.\.venv\Scripts\python.exe tools/diagnose_instagram_cookie.py 'https://www.instagram.com/p/貼文代碼/'
-```
-
-診斷只顯示固定結果及文字／媒體計數，不輸出 Cookie、正文或媒體網址，也不讀寫自動保存的 Cookie。格式有效不代表登入仍有效。請只將 Cookie 保存在自己的環境設定，不貼入聊天或提交到 Git。
-
 ## Cookie 自動保存
 
-預設開啟，適用於 Threads、Facebook 與 Instagram。三個平台先匿名抓取，只有需要登入備援時才帶各自的 Cookie，不增加背景或定時請求。
+預設開啟，適用於 Threads、Facebook 與 Instagram。保存檔只在實際帶 Cookie 的請求中讀寫：Threads 已設定 Cookie 時從第一個請求就使用，Facebook 與 Instagram 先匿名抓取、需要登入備援時才帶各自的 Cookie。三平台都不增加背景或定時請求。
 
-- 首次備援以 `.env` 的 `THREADS_COOKIE` / `FACEBOOK_COOKIE` / `INSTAGRAM_COOKIE` 建立各自的保存檔；成功解析可轉發的目標貼文後，合併該回應的 `Set-Cookie`。後續備援與重啟沿用更新值，不改寫 `.env`。
+- 首次帶 Cookie 的請求以 `.env` 的 `THREADS_COOKIE` / `FACEBOOK_COOKIE` / `INSTAGRAM_COOKIE` 建立各自的保存檔；成功解析可轉發的目標貼文後，合併該回應的 `Set-Cookie`。後續請求與重啟沿用更新值，不改寫 `.env`。
 - 處理網站指定的有效期、刪除、網域與路徑；登入失敗、限流、限制頁、私人內容或解析失敗不更新 Cookie。網站沒有回傳更新時不會自行產生新 Cookie。
-- 手動換成新的環境 Cookie 並重啟，會取代該平台快取；清空該環境變數並重啟即停用登入備援，即使舊保存檔仍在也不會使用。`SOCIAL_PREVIEW_COOKIE_AUTO_SAVE=0` 則停用快取讀寫，回到固定使用環境值。
+- 手動換成新的環境 Cookie 並重啟，會取代該平台快取；清空該環境變數並重啟即停用該平台的 Cookie，即使舊保存檔仍在也不會使用。`SOCIAL_PREVIEW_COOKIE_AUTO_SAVE=0` 則停用快取讀寫，回到固定使用環境值。
 - 預設目錄為專案內的 `secrets/social-preview-cookies/`，平台檔名分別為 `threads.cookies`、`facebook.cookies`、`instagram.cookies`；已由 Git 與 Docker 排除。可用 `SOCIAL_PREVIEW_COOKIE_STORE_DIR` 指定持久目錄；容器必須掛載持久 volume 才能跨重建保留。
 - Windows 使用 [DPAPI CurrentUser](https://learn.microsoft.com/en-us/windows/win32/api/dpapi/nf-dpapi-cryptprotectdata) 加密，須以同一個 Windows 帳號執行 bot。Linux / POSIX 使用 0600 檔案權限、新目錄 0700；檔案內容仍是敏感憑證，不應公開或加入版本控制。
 - 檔案無法讀取、解密或寫入時會記錄不含憑證的警告，繼續嘗試環境初始值，不覆蓋無法讀取的檔案。若需重建，先停止 bot，再刪除該平台的 `.cookies` 檔，重啟後由環境初始值建立。每個目錄只供一個 bot 程序寫入。
 
-自動保存只能接收網站已發出的 Cookie 更新，無法自動登入或解除 checkpoint／MFA。長期沒有觸發備援、登入被撤銷，或網站要求驗證時，仍需在瀏覽器完成登入後重新複製 Cookie。
+自動保存只能接收網站已發出的 Cookie 更新，無法自動登入或解除 checkpoint／MFA。長期沒有帶 Cookie 的請求、登入被撤銷，或網站要求驗證時，仍需在瀏覽器完成登入後重新複製 Cookie。
 
 ## 同頻道重複分享出警
 
@@ -257,7 +257,7 @@ DB worker 執行中取消時，巡邏服務先標記降級，等背景工作結�
 
 `social_share_events` 保存符合條件的分享；`social_patrol_events` 另外保存實際觸發的
 出警事件，Threads／Instagram／Facebook／X／YouTube 共用。首次分享、停用期間、未命中重複及
-獨立測試發送不產生出警事件。新表由既有社群 repository 初始化自動建立，支援 SQLite／PostgreSQL。
+獨立測試發送不產生出警事件。`social_patrol_events` 由社群 repository 初始化時自動建立，支援 SQLite／PostgreSQL。
 
 每筆出警保留觸發者的 `user_id`、`username`、`global_name`、`display_name`，以及
 伺服器／頻道 ID 和名稱快照。名字取自事件當下，不當識別鍵；取得不到為 NULL，
@@ -279,7 +279,8 @@ DB worker 執行中取消時，巡邏服務先標記降級，等背景工作結�
 發送方式為 `webhook`、`bot_reply` 或 `bot_notice`。出警紀錄寫入失敗不阻止本次原有警報，
 會留下安全警告及 DB health 通知；失敗資料不自動重播。統計出警判定可計全部事件，
 統計已確認送達只計 `sent`，`pending`／`unknown` 應另列。既有歷史分享不會回填成出警事件。
-現行 PostgreSQL → SQLite 備份工具尚未包含此新表，不能把舊備份當成完整出警統計來源。
+PostgreSQL → SQLite 同步工具預設的全表匯出包含此表；`--table history` 模式不含，
+用該模式產生的備份不能當成完整出警統計來源。
 
 `taunt_text` 保存實際附加的完整吐槽（含次數），`taunt_source` 為 `none`／`fixed`／
 `gemini`／`fallback`。第 2 次為空文字且來源 `none`。SQLite／PostgreSQL 初始化會為既有
@@ -369,7 +370,7 @@ Bot 就緒時啟動一個月報工作。每個伺服器的月報預設停用，�
 
 ### 訊息格式
 
-沿用 10 月試刊的標題、總覽與獎項段落：每個獎項是標題、粗體得獎者與數字，再加一句陪襯文案；結尾附統計區間與資料起始日。零撞車分享榜每行一位成員與分享筆數；貼文榜改為有序清單，直接顯示可點擊的原始網址。同分三人以內寫在同一行並加「各」，更多並列時每人一行。
+月報由標題、總覽與獎項段落組成：每個獎項是標題、粗體得獎者與數字，再加一句陪襯文案；結尾附統計區間與資料起始日。零撞車分享榜每行一位成員與分享筆數；貼文榜是有序清單，直接顯示可點擊的原始網址。同分三人以內寫在同一行並加「各」，更多並列時每人一行。
 
 虛構格式範例：
 
