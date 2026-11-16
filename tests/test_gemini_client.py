@@ -1,3 +1,4 @@
+import asyncio
 import importlib
 import os
 import sys
@@ -166,6 +167,30 @@ class GeminiClientTests(unittest.IsolatedAsyncioTestCase):
             await module.gemini_model.generate_content_async("prompt")
 
         self.assertEqual(fake_generate.await_count, 1)
+
+    async def test_hung_request_times_out_without_trying_fallback_models(self):
+        with patch.dict(os.environ, {"GOOGLE_GENAI_API_KEY": "test-key"}, clear=False):
+            module = importlib.import_module("discord_bot.integrations.gemini_client")
+
+        async def hang(**_kwargs):
+            await asyncio.Event().wait()
+
+        fake_generate = FakeClient.instances[0].aio.models.generate_content
+        fake_generate.side_effect = hang
+        with patch.object(module, "GEMINI_REQUEST_TIMEOUT_SECONDS", 0.05):
+            with self.assertRaises(module.GeminiRequestTimeout) as context:
+                await module.gemini_model.generate_content_async("prompt")
+
+        self.assertEqual(fake_generate.await_count, 1)
+        self.assertIsInstance(context.exception, asyncio.TimeoutError)
+        self.assertEqual(module.gemini_user_message(context.exception), module.GEMINI_TIMEOUT_MESSAGE)
+        # A timeout raised elsewhere (Discord, aiohttp) is not reported as a Gemini timeout.
+        self.assertIsNone(module.gemini_user_message(asyncio.TimeoutError()))
+
+    def test_request_timeout_leaves_room_for_long_summaries(self):
+        with patch.dict(os.environ, {"GOOGLE_GENAI_API_KEY": "test-key"}, clear=False):
+            module = importlib.import_module("discord_bot.integrations.gemini_client")
+        self.assertGreaterEqual(module.GEMINI_REQUEST_TIMEOUT_SECONDS, 180)
 
     def test_missing_api_key_disables_models(self):
         with patch.dict(os.environ, {}, clear=True):

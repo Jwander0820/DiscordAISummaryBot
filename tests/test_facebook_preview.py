@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock, patch
 from urllib.parse import urlencode
 
 import discord
-from tests.support import isolated_discord_suite
+from tests.support import isolated_discord_suite, view_buttons
 
 load_tests = isolated_discord_suite(__name__)
 
@@ -421,7 +421,7 @@ class FacebookPreviewAsyncTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual([item.media.url for item in media], expected)
                     self.assertTrue(all(item.spoiler == spoiler for item in media))
                     self.assertEqual([call.args[1] for call in download.await_args_list], images[:4] if has_images and not has_video else [])
-                    buttons = [item for item in view.walk_children() if isinstance(item, discord.ui.Button)]
+                    buttons = view_buttons(view)
                     self.assertIsNone(buttons[0].url)
                     self.assertEqual(buttons[1].url, url)
                     self.assertEqual(len(buttons), 2)  # Long signed URL stays out of buttons.
@@ -689,6 +689,47 @@ class FacebookPreviewAsyncTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(message.reply.await_args.args[0], "Facebook預覽失敗 爛meta")
         send_preview.assert_not_awaited()
         cleanup_source.assert_not_awaited()
+
+
+class FacebookFetchGateTests(unittest.IsolatedAsyncioTestCase):
+    async def test_concurrent_previews_fetch_facebook_one_at_a_time(self):
+        import asyncio
+
+        active = peak = 0
+
+        async def slow_fetch(url):
+            nonlocal active, peak
+            active += 1
+            peak = max(peak, active)
+            await asyncio.sleep(0.01)
+            active -= 1
+            return post_data("title", "body", [], [], url)
+
+        urls = [f"https://www.facebook.com/demo/posts/{index}" for index in range(3)]
+        with patch("discord_bot.features.social_preview.facebook_preview._fetch_og_data", new=slow_fetch):
+            previews = await asyncio.gather(*(build_facebook_preview(url, reupload_image=False) for url in urls))
+
+        self.assertEqual(peak, 1)
+        self.assertEqual([preview.embed.url for preview in previews], urls)
+
+    async def test_page_html_is_parsed_off_the_event_loop_thread(self):
+        import threading
+        from discord_bot.features.social_preview import facebook_preview
+
+        url = "https://www.facebook.com/demo/posts/1"
+        parser_threads = []
+
+        def parse(html, page_url):
+            parser_threads.append(threading.get_ident())
+            return post_data("title", "body", [], [], page_url)
+
+        fetched = facebook_preview._FacebookFetchResult(url, 200, "<html></html>", url)
+        with patch.object(facebook_preview, "_fetch_candidate_following_redirects", new=AsyncMock(return_value=fetched)),              patch.object(facebook_preview, "_extract_page_data", new=parse):
+            post = await _fetch_html_with_aiohttp(url)
+
+        self.assertEqual(post.title, "title")
+        self.assertEqual(len(parser_threads), 1)
+        self.assertNotEqual(parser_threads[0], threading.get_ident())
 
 
 if __name__ == "__main__":

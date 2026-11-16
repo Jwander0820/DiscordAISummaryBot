@@ -22,7 +22,7 @@
 
 選 `local` 前須自行啟動對應 LLM 服務。容器內的 `127.0.0.1` 指向容器自己，需按實際網路填可達的服務位址。角色 prompt 可由本機 `discord_bot/integrations/system_prompt_role.json` 提供；缺檔或缺角色時使用內建 basic prompt，此檔不在 Git 中。
 
-Gemini 模型順序在 `discord_bot/integrations/gemini_client.py` 的 `SUMMARY_MODEL_NAMES`／`ROLE_MODEL_NAMES` 定義，沒有模型 env 開關。只有服務忙線／不可用才切換備援；429 限流不切模型。
+Gemini 模型順序在 `discord_bot/integrations/gemini_client.py` 的 `SUMMARY_MODEL_NAMES`／`ROLE_MODEL_NAMES` 定義，沒有模型 env 開關。只有服務忙線／不可用才切換備援；429 限流不切模型。單次請求最多等 300 秒（同檔的 `GEMINI_REQUEST_TIMEOUT_SECONDS`，沒有 env 開關），逾時回覆逾時訊息，不再換模型重等。
 
 重複分享出警在同篇第 6 次分享起沿用 `ROLE_MODEL_NAMES` 的 cloud Gemini 產生吐槽，
 使用相同 `GOOGLE_GENAI_API_KEY`，不受 `ROLE_MODE` 控制。無金鑰／SDK、逾時或生成不合格式
@@ -48,6 +48,8 @@ Gemini 模型順序在 `discord_bot/integrations/gemini_client.py` 的 `SUMMARY_
 
 摘要、DeepFaker 與社群預覽設定 repository 連線失效後會冷卻 30 秒，在下一次實際 DB 需求時重新初始化；正常連線持續重用，不固定輪詢。摘要／DeepFaker 歷史寫入失敗會先 rollback；連線仍可用時讓下一次寫入繼續使用。出警 repository 發生 SQL 錯誤時關閉連線，由出警服務重建快取恢復，見下方說明。失敗／跳過的紀錄不自動補寫，commit 結果不確定時也不立即重送，避免重複資料。DB 故障與恢復通知見下節。
 
+這三個 repository 的呼叫在專用 thread 執行，指令最多等 10 秒，逾時就略過等待並繼續回覆使用者，該筆紀錄視為未確認。PostgreSQL 連線啟用 client 端 TCP keepalive（閒置 30 秒後每 10 秒探測、3 次失敗即斷線），失聯的連線約一分鐘內報錯並進入上述冷卻重連；沒有對應的 env 開關。
+
 同步工具預設匯出所有使用者資料表到 SQLite，包含社群分享、出警事件及 guild 設定。`--table history` 保留原本兩張歷史表的增量同步。SQLite 不保存 PostgreSQL 原生結構，不能取代 pg_dump 備份。命令與模式見[開發與工具指南](development.md#歷史紀錄備份)。
 
 ## 社群預覽與出警
@@ -61,7 +63,7 @@ YouTube 與 X 共用出警總開關、天數與跨頻道清單，只登記原留
 | `THREADS_PREVIEW_ENABLED` | `0` | `0`；Threads 全域預設 |
 | `FACEBOOK_PREVIEW_ENABLED` | `0` | `0`；Facebook 全域預設 |
 | `INSTAGRAM_PREVIEW_ENABLED` | `0` | `0`；Instagram 全域預設 |
-| `SOCIAL_PREVIEW_DELETE_TIMEOUT_SECONDS` | `0` | `0`；正數為互動刪除按鈕逾時秒數，非正數為同一程序內不自動逾時 |
+| `SOCIAL_PREVIEW_DELETE_TIMEOUT_SECONDS` | `0` | `0`；正數為互動刪除按鈕逾時秒數，非正數為不逾時 |
 | `SOCIAL_DUPLICATE_ENABLED` | `1` | `1`；同頻道重複分享出警的全域預設，guild 可覆蓋 |
 | `SOCIAL_DUPLICATE_WINDOW_DAYS` | `7` | `7`；啟動載入最近 N 天，正整數，無效值退回七天 |
 | `THREADS_COOKIE` | 空白 | 選填；設定後短連結與貼文均優先使用 Threads Cookie |
@@ -80,7 +82,7 @@ Guild 管理者可用 `/社群預覽設定` 即時覆蓋全域預設，包括在
 
 出警月報沒有環境變數。每個伺服器預設停用，由該伺服器管理者用 `/社群月報設定` 同時指定頻道並啟用；哪些伺服器已啟用只記錄在 DB。月報設定與結算紀錄存在 `guild_social_monthly_report_settings`、`social_monthly_report_runs`，正式環境同樣需要持久 DB。行為說明見[社群預覽指南](social-preview.md#社群出警月報)。
 
-防雷和前四項混合媒體不另設 env 開關。手動 `||連結||` 遮全部正文與媒體；Threads 原生防雷依取得的文字片段／單一媒體標記顯示。互動刪除按鈕未跨 bot 重啟恢復，`0` 不代表永久有效。Cookie 取得與保存規則見[社群預覽指南](social-preview.md)。
+防雷和前四項混合媒體不另設 env 開關。手動 `||連結||` 遮全部正文與媒體；Threads 原生防雷依取得的文字片段／單一媒體標記顯示。互動刪除按鈕在 bot 重啟後仍可使用，逾時設定同樣適用於重啟前送出的預覽；細節見[社群預覽指南](social-preview.md#卡片與媒體)。Cookie 取得與保存規則見[社群預覽指南](social-preview.md)。
 
 ## 通知與 Gmail 維護
 
@@ -96,7 +98,7 @@ Guild 管理者可用 `/社群預覽設定` 即時覆蓋全域預設，包括在
 | `GMAIL_REFRESH_TOKEN_ISSUED_AT` | 無；不附日期提醒 | 留空；需要時填含時區的有效 ISO 8601 日期，例如 `2026-10-12T12:00:00+08:00` |
 | `GMAIL_CLIENT_SECRET_PATH` | `../client_secret.json` | `client_secret.json`；僅手動 OAuth 維護 helper 使用，路徑相對於工作目錄 |
 
-Gmail 關閉時完全略過 Gmail API，不影響 Discord 通知。日期欄位目前只是以輸入日期加 7 天產生郵件提醒，並非向 Google 查得的實際有效期；不需要提醒就留空，不填 `YYYY-MM-DD` 等占位文字。
+Gmail 關閉時完全略過 Gmail API，不影響 Discord 通知。寄信在背景 thread 執行，最多等 30 秒；逾時記為寄信失敗，Discord 通知照常轉發。日期欄位目前只是以輸入日期加 7 天產生郵件提醒，並非向 Google 查得的實際有效期；不需要提醒就留空，不填 `YYYY-MM-DD` 等占位文字。
 
 DB botlog 通知包含資料表、DB 類型、失敗階段、例外型別／SQLSTATE 與恢復方式，不含 SQL、紀錄內容、連線字串或原始例外訊息。啟動故障等 Discord ready 後送出；首次故障與恢復各通知，同一 repository 持續失敗最多每五分鐘提醒一次，沒有操作時不額外查 DB。通知在有限事件佇列中獨立處理，單次送出最多五秒，失敗不影響使用者指令，也不寄 Gmail。詳細 traceback 留在 Server log；持續故障先檢查 DB 服務、網路或 volume／權限，再決定是否重啟容器。恢復不代表舊紀錄已補回。
 

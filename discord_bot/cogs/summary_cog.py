@@ -7,7 +7,9 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 
-from ..features.chat.history import MAX_HISTORY_MESSAGES, collect_non_bot_messages, truncate_for_discord
+from ..features.chat.history import (
+    MAX_HISTORY_MESSAGES, collect_non_bot_messages, history_command_gate, truncate_for_discord,
+)
 from ..features.summaries.service import summarize_messages
 
 logger = logging.getLogger("discord_digest_bot")
@@ -39,16 +41,19 @@ class SummaryCog(commands.Cog):
         await interaction.response.defer(ephemeral=False)
         try:
             time_since = datetime.now(timezone.utc) - timedelta(days=1)
-            messages = await collect_non_bot_messages(
-                channel,
-                limit=len_msg,
-                after=time_since,
-                fetch_multiplier=1.1,
-            )
-            logger.info("Fetched %s non-bot messages for summarization.", len(messages))
+            # 同頻道的摘要指令排隊執行，避免同時讀取大量歷史與重複呼叫 LLM。
+            async with history_command_gate(getattr(channel, "id", None)):
+                messages = await collect_non_bot_messages(
+                    channel,
+                    limit=len_msg,
+                    after=time_since,
+                    fetch_multiplier=1.1,
+                )
+                logger.info("Fetched %s non-bot messages for summarization.", len(messages))
 
-            user_id = str(interaction.user.display_name or interaction.user.name)
-            summary_text = await summarize_messages(messages, user_id=user_id)
+                user_id = str(interaction.user.display_name or interaction.user.name)
+                summary_text = await summarize_messages(messages, user_id=user_id)
+
             if not summary_text:
                 summary_text = "Could not generate a summary (empty response)."
 
@@ -79,12 +84,15 @@ class SummaryCog(commands.Cog):
         await interaction.response.defer(ephemeral=False)
         try:
             time_since = datetime.now(timezone.utc) - timedelta(hours=1)
-            logger.info("Fetching messages from channel '%s' since %s", channel.name, time_since.isoformat())
-            messages = await collect_non_bot_messages(channel, limit=len_msg, after=time_since)
+            # 同頻道的摘要指令排隊執行，避免同時讀取大量歷史與重複呼叫 LLM。
+            async with history_command_gate(getattr(channel, "id", None)):
+                logger.info("Fetching messages from channel '%s' since %s", channel.name, time_since.isoformat())
+                messages = await collect_non_bot_messages(channel, limit=len_msg, after=time_since)
 
-            logger.info("Fetched %s non-bot messages in last hour.", len(messages))
-            user_id = str(interaction.user.display_name or interaction.user.name)
-            summary_text = await summarize_messages(messages, prompt_scope="過去一小時", user_id=user_id)
+                logger.info("Fetched %s non-bot messages in last hour.", len(messages))
+                user_id = str(interaction.user.display_name or interaction.user.name)
+                summary_text = await summarize_messages(messages, prompt_scope="過去一小時", user_id=user_id)
+
             if not summary_text:
                 summary_text = "找不到有效內容，無法生成摘要。"
 
@@ -115,23 +123,26 @@ class SummaryCog(commands.Cog):
         await interaction.response.defer(ephemeral=False)
         try:
             time_since = datetime.now(timezone.utc) - timedelta(days=7)
-            logger.info(
-                "Fetching messages (7d, max %s) from channel '%s' (ID: %s) since %s",
-                len_msg,
-                channel.name,
-                channel.id,
-                time_since,
-            )
-            messages = await collect_non_bot_messages(
-                channel,
-                limit=len_msg,
-                after=time_since,
-                fetch_multiplier=1.1,
-            )
-            logger.info("Fetched %s non-bot messages for 7-day summary.", len(messages))
+            # 同頻道的摘要指令排隊執行，避免同時讀取大量歷史與重複呼叫 LLM。
+            async with history_command_gate(getattr(channel, "id", None)):
+                logger.info(
+                    "Fetching messages (7d, max %s) from channel '%s' (ID: %s) since %s",
+                    len_msg,
+                    channel.name,
+                    channel.id,
+                    time_since,
+                )
+                messages = await collect_non_bot_messages(
+                    channel,
+                    limit=len_msg,
+                    after=time_since,
+                    fetch_multiplier=1.1,
+                )
+                logger.info("Fetched %s non-bot messages for 7-day summary.", len(messages))
 
-            user_id = str(interaction.user.display_name or interaction.user.name)
-            summary_text = await summarize_messages(messages, prompt_scope="過去七天", user_id=user_id)
+                user_id = str(interaction.user.display_name or interaction.user.name)
+                summary_text = await summarize_messages(messages, prompt_scope="過去七天", user_id=user_id)
+
             if not summary_text:
                 summary_text = "總結失敗，無法取得任何有效的訊息。"
 

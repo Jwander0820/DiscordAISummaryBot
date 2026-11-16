@@ -1,5 +1,6 @@
 import importlib
 import sys
+import threading
 import types
 import unittest
 from unittest.mock import patch
@@ -76,6 +77,41 @@ class NotificationServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.forward_calls[-1]["email_message_id"], "error-id")
         self.assertEqual(captured_records[0]["command"], "unknown")
         self.assertEqual(captured_records[0]["channel_id"], "unknown")
+
+    async def test_gmail_runs_off_the_event_loop_thread(self):
+        self.gmail_stub.gmail_notify_enabled = lambda: True
+        sender_threads = []
+        self.gmail_stub.send_sarn_notify = lambda record, to: sender_threads.append(threading.get_ident()) or "sarn-id"
+        self.service_module = importlib.reload(self.service_module)
+
+        with patch.dict("os.environ", {"GMAIL_SEND_TO": "demo@example.com"}, clear=False):
+            await self.service_module.notification_service.dispatch(record={"command": "解答之書"})
+
+        self.assertEqual(len(sender_threads), 1)
+        self.assertNotEqual(sender_threads[0], threading.get_ident())
+        self.assertEqual(self.forward_calls[-1]["email_message_id"], "sarn-id")
+
+    async def test_gmail_timeout_is_reported_as_failed_and_still_forwards(self):
+        release = threading.Event()
+        self.gmail_stub.gmail_notify_enabled = lambda: True
+        self.gmail_stub.send_sarn_notify = lambda record, to: release.wait(5) and "late-id"
+        self.service_module = importlib.reload(self.service_module)
+
+        try:
+            with patch.object(self.service_module, "GMAIL_SEND_TIMEOUT_SECONDS", 0.05),                  patch.dict("os.environ", {"GMAIL_SEND_TO": "demo@example.com"}, clear=False),                  self.assertLogs("discord_digest_bot", level="ERROR"):
+                await self.service_module.notification_service.dispatch(record={"command": "解答之書"})
+        finally:
+            release.set()
+
+        self.assertIs(self.forward_calls[-1]["email_sent"], False)
+        self.assertIsNone(self.forward_calls[-1]["email_message_id"])
+
+    async def test_disabled_gmail_never_starts_a_sender_thread(self):
+        with patch.object(self.service_module.asyncio, "to_thread") as to_thread,              patch.dict("os.environ", {"GMAIL_SEND_TO": "demo@example.com"}, clear=False):
+            await self.service_module.notification_service.dispatch(record={"command": "解答之書"})
+
+        to_thread.assert_not_called()
+        self.assertIsNone(self.forward_calls[-1]["email_sent"])
 
 
 if __name__ == "__main__":

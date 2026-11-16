@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+import asyncio
+
 import discord
 from discord import app_commands
 from discord.ext import commands
 
+from ..db.worker import run_db_call
 from ..features.social_preview.settings import (
     PLATFORM_FACEBOOK,
     PLATFORM_INSTAGRAM,
@@ -96,17 +99,26 @@ class SocialPreviewSettingsCog(commands.Cog):
         updated_by = str(interaction.user.id)
 
         update_results = []
-        for target_platform in target_platforms:
-            if state_value == STATE_DEFAULT:
-                result = social_preview_settings_service.clear_override(guild_id, target_platform)
-            else:
-                result = social_preview_settings_service.set_override(
-                    guild_id,
-                    target_platform,
-                    state_value == STATE_ENABLED,
-                    updated_by=updated_by,
-                )
-            update_results.append(result)
+        statuses = None
+        try:
+            for target_platform in target_platforms:
+                if state_value == STATE_DEFAULT:
+                    result = await run_db_call(
+                        social_preview_settings_service.clear_override, guild_id, target_platform)
+                else:
+                    result = await run_db_call(
+                        social_preview_settings_service.set_override,
+                        guild_id,
+                        target_platform,
+                        state_value == STATE_ENABLED,
+                        updated_by=updated_by,
+                    )
+                update_results.append(result)
+            if not any(result is False for result in update_results):
+                statuses = await run_db_call(social_preview_settings_service.list_statuses, guild_id)
+        except asyncio.TimeoutError:
+            # A slow database is reported like an unavailable one, never as success.
+            update_results.append(False)
 
         if any(result is False for result in update_results):
             await interaction.response.send_message(
@@ -115,7 +127,6 @@ class SocialPreviewSettingsCog(commands.Cog):
             )
             return
 
-        statuses = social_preview_settings_service.list_statuses(guild_id)
         lines = [_format_status_line(statuses[platform_name]) for platform_name in SUPPORTED_PLATFORMS]
         target_label = "全部平台" if platform_value == PLATFORM_ALL else _PLATFORM_LABELS.get(platform_value, platform_value)
         state_label = _STATE_LABELS.get(state_value, state_value)
@@ -130,14 +141,20 @@ class SocialPreviewSettingsCog(commands.Cog):
             await interaction.response.send_message("此指令只能在伺服器內使用。", ephemeral=True)
             return
 
-        if not social_preview_settings_service.settings_available():
+        statuses = None
+        try:
+            if await run_db_call(social_preview_settings_service.settings_available):
+                statuses = await run_db_call(
+                    social_preview_settings_service.list_statuses, str(interaction.guild.id))
+        except asyncio.TimeoutError:
+            statuses = None
+        if statuses is None:
             await interaction.response.send_message(
                 "社群預覽設定資料庫目前無法使用，無法確認伺服器層級設定。請檢查 Server 啟動時的資料庫連線錯誤。",
                 ephemeral=True,
             )
             return
 
-        statuses = social_preview_settings_service.list_statuses(str(interaction.guild.id))
         lines = [_format_status_line(statuses[platform_name]) for platform_name in SUPPORTED_PLATFORMS]
         await interaction.response.send_message("社群預覽狀態：\n" + "\n".join(lines), ephemeral=True)
 

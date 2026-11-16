@@ -1,6 +1,7 @@
 """One isolated Facebook Cookie request; no credential-bearing diagnostics."""
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 
@@ -56,6 +57,14 @@ def _valid_cookie(cookie: str) -> bool:
     return True
 
 
+def _parse_cookie_response(text: str, target_url: str) -> FacebookPostData | None:
+    """Blocking parse of the authenticated page; ``None`` means a login form."""
+    soup = BeautifulSoup(text, "html.parser")
+    if soup.select_one('input[type="password"], input[name="approvals_code"], form#login_form'):
+        return None
+    return extract_facebook_post(text, target_url, require_public=True)
+
+
 async def try_facebook_cookie(url: str, cookie: str, *, persist_cookies: bool = True) -> FacebookPostData:
     """Use a known target once, without redirects, cookie jars, or HTML storage."""
     target_url = canonical_facebook_url(url)
@@ -68,7 +77,8 @@ async def try_facebook_cookie(url: str, cookie: str, *, persist_cookies: bool = 
         if not _valid_cookie(cookie):
             result.reason = "cookie_config_invalid"
             return result
-        snapshot = prepare_cookie("facebook", target_url, cookie, persist=persist_cookies)
+        # Cookie store I/O and HTML parsing block: keep both off the event loop.
+        snapshot = await asyncio.to_thread(prepare_cookie, "facebook", target_url, cookie, persist=persist_cookies)
         if not snapshot.header:
             result.reason = "cookie_login_required"
             return result
@@ -103,15 +113,14 @@ async def try_facebook_cookie(url: str, cookie: str, *, persist_cookies: bool = 
                     body.extend(chunk)
                 result.debug["response_bytes"] = len(body)
                 text = body.decode("utf-8", errors="replace")
-                soup = BeautifulSoup(text, "html.parser")
-                if soup.select_one('input[type="password"], input[name="approvals_code"], form#login_form'):
+                parsed = await asyncio.to_thread(_parse_cookie_response, text, target_url)
+                if parsed is None:
                     result.reason = "cookie_login_required"
                     return result
-                parsed = extract_facebook_post(text, target_url, require_public=True)
                 parsed.debug.update(result.debug)
                 result = parsed
                 if result.has_content:
-                    save_response_cookies(snapshot, response_cookies(response.headers))
+                    await asyncio.to_thread(save_response_cookies, snapshot, response_cookies(response.headers))
                 return result
     except Exception:
         # aiohttp/parser exceptions can include request headers or response data.

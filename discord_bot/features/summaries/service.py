@@ -1,6 +1,7 @@
 import discord
 import logging
 from ...db.repository import summary_repository
+from ...db.worker import write_db
 from ...features.chat.history import format_message_history
 from ...features.chat.records import build_summary_record
 from ...features.notifications.service import notification_service
@@ -73,7 +74,7 @@ async def summarize_messages(messages: list[discord.Message], prompt_scope: str 
 
         summary_text = response.text
         record["summary"] = summary_text
-        if summary_repository.insert_summary(record):
+        if await write_db(summary_repository.insert_summary, record):
             logger.info("Summary saved successfully.")
         else:
             logger.warning("Summary generated but DB persistence failed; see database health notification.")

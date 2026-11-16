@@ -20,6 +20,8 @@ Bot 使用 Message Content Intent，應用程式也須開啟；邀請時包含 `
 
 前四個指令的 `len_msg` 接受 1～20,000；跳過 bot 訊息，實際數量依時間範圍與可取得內容決定。共同 history helper 的額外讀取也受 20,000 上限約束。`ROLE_MODE` 只控制最後兩個指令。
 
+前四個指令在同一頻道一次只執行一個：從讀取歷史到 LLM 回覆完成期間（三個摘要指令含寫入紀錄與通知），同頻道後到的請求排隊等候，不同頻道互不影響。這只限制並行，沒有次數冷卻；Gemini 單次請求最多等 300 秒，逾時就回覆逾時訊息並讓出排隊。最後兩個指令只讀 20 則，不排隊。
+
 三個問答指令保留原有答案截斷方式，再將包含使用者 mention、問題與答案的完整回覆分成每頁最多 2,000 UTF-16 units；後續頁不重複通知發問者。一般 followup 與 Amadeus webhook 共用相同長度界線。
 
 ## 架構
@@ -40,6 +42,8 @@ Bot 使用 Message Content Intent，應用程式也須開啟；邀請時包含 `
 `python bot.py` 只啟動 Discord bot。若本機另需 health server，可在另一個終端執行 `python app.py`；它不自行載入 `.env`，改 port 時先設定程序環境，例如 PowerShell 的 `$env:PORT='8081'`。Docker 入口會啟動兩者並使用注入的環境。`/health` 正常不代表 Discord Gateway 或 LLM 已通過功能驗證。
 
 DB 層的 `health.py` 只收集去識別化故障／恢復事件；`features/notifications/database.py` 的單一 consumer 由 bot lifecycle 管理，等待 ready 後發送 botlog，關閉 bot 時取消。這條路徑不輪詢 DB、不呼叫 Gmail，也不把通知寫回 DB。
+
+摘要、DeepFaker 與 guild 預覽設定三個 repository 是同步程式，啟動後的呼叫一律經 `db/worker.py` 送進單一專用 thread，不在事件迴圈上執行；預設等待 10 秒（訊息路徑查預覽設定為 5 秒）。逾時只代表停止等待：排隊中尚未開始的呼叫會取消，已開始的會在背景跑完，所以寫入逾時視為「未確認」，不重送。Gmail 寄信與 Facebook 頁面解析同樣改在 thread 執行。出警與月報 repository 原本就在 worker 執行，不經這條路徑。
 
 `social_report_cog.py` 每個程序啟動一個月報排程（只處理 DB 中已啟用的伺服器），並提供 `/社群月報設定`；聚合與渲染不依賴 Discord，送達與頻道比對放在 `monthly_report/delivery.py`。
 

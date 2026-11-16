@@ -13,6 +13,7 @@ import aiohttp
 import discord
 
 from .download import MAX_IMAGE_DOWNLOAD_BYTES, download_bytes_limited
+from .fetch_gate import fetch_gate
 from .media_gallery import prepare_gallery, select_media
 from .instagram_fetch import fetch_instagram_post, instagram_shortcode, normalize_instagram_url
 from .instagram_logging import elapsed_ms, log_event, new_trace_id
@@ -87,7 +88,9 @@ async def _download_bytes(session, url, *, max_bytes=MAX_IMAGE_DOWNLOAD_BYTES):
 async def build_instagram_preview(url, *, reupload_image=True, spoiler=False, trace_id=None):
     started = perf_counter()
     trace_id = trace_id or new_trace_id()
-    post = await asyncio.to_thread(fetch_instagram_post, url, trace_id=trace_id)
+    # 同時多則 Instagram 連結依序抓取；圖片下載走 CDN，不在閘門內。
+    async with fetch_gate("instagram"):
+        post = await asyncio.to_thread(fetch_instagram_post, url, trace_id=trace_id)
     selected = select_media(post.media)
     error = failure_reason("Instagram", post.preview_error)
     if not error and not (post.text or selected):

@@ -1,11 +1,28 @@
 from __future__ import annotations
 
+import asyncio
+import weakref
 from datetime import datetime
 from typing import Optional
 
 import discord
 
 MAX_HISTORY_MESSAGES = 20_000
+
+# Locks disappear once nobody holds or waits for them, so idle channels cost nothing.
+_history_gates: "weakref.WeakValueDictionary[object, asyncio.Lock]" = weakref.WeakValueDictionary()
+
+
+def history_command_gate(channel_id: object) -> asyncio.Lock:
+    """One history-heavy summary/Q&A command per channel at a time; later ones queue.
+
+    Hold the returned lock with ``async with`` from reading history until the
+    LLM answers. Different channels do not wait for each other.
+    """
+    gate = _history_gates.get(channel_id)
+    if gate is None:
+        gate = _history_gates[channel_id] = asyncio.Lock()
+    return gate
 
 
 async def collect_non_bot_messages(

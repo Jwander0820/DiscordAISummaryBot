@@ -9,7 +9,11 @@ from discord import app_commands
 from discord.ext import commands
 
 from ..db.repository import summary_repository
-from ..features.chat.history import MAX_HISTORY_MESSAGES, collect_non_bot_messages, format_message_history, split_for_discord, truncate_for_discord
+from ..db.worker import write_db
+from ..features.chat.history import (
+    MAX_HISTORY_MESSAGES, collect_non_bot_messages, format_message_history, history_command_gate,
+    split_for_discord, truncate_for_discord,
+)
 from ..features.chat.records import build_summary_record
 from ..features.notifications.service import notification_service
 from ..features.summaries.service import call_cloud_llm
@@ -63,23 +67,25 @@ class ConversationCog(commands.Cog):
             question=question,
         )
         try:
-            time_since = datetime.now(timezone.utc) - timedelta(days=1)
-            messages = await collect_non_bot_messages(channel, limit=len_msg, after=time_since, fetch_multiplier=1.1)
-            if not messages:
-                await interaction.followup.send("找不到最近的訊息，無法回答問題。")
-                return
+            # 同頻道的歷史問答排隊執行，避免同時讀取大量歷史與重複呼叫 LLM。
+            async with history_command_gate(getattr(channel, "id", None)):
+                time_since = datetime.now(timezone.utc) - timedelta(days=1)
+                messages = await collect_non_bot_messages(channel, limit=len_msg, after=time_since, fetch_multiplier=1.1)
+                if not messages:
+                    await interaction.followup.send("找不到最近的訊息，無法回答問題。")
+                    return
 
-            message_text = format_message_history(messages, include_author_id=True)
-            record["prompt"] = message_text
-            contents = [
-                {
-                    "role": "model",
-                    "parts": ["你是 Discord 頻道的觀察者，會用詼諧風格根據歷史訊息回答問題。請用繁體中文簡潔地作答。"],
-                },
-                {
-                    "role": "user",
-                    "parts": [
-                        f"""以下是過去 24 小時最近的 {len(messages)} 則對話：
+                message_text = format_message_history(messages, include_author_id=True)
+                record["prompt"] = message_text
+                contents = [
+                    {
+                        "role": "model",
+                        "parts": ["你是 Discord 頻道的觀察者，會用詼諧風格根據歷史訊息回答問題。請用繁體中文簡潔地作答。"],
+                    },
+                    {
+                        "role": "user",
+                        "parts": [
+                            f"""以下是過去 24 小時最近的 {len(messages)} 則對話：
 
                         {message_text}
 
@@ -87,16 +93,16 @@ class ConversationCog(commands.Cog):
                         {question}
 
                         請回答："""
-                    ],
-                },
-            ]
+                        ],
+                    },
+                ]
 
-            logger.info("Sending user question prompt to Gemini (length: %s chars)", len(contents[1]["parts"][0]))
-            if not gemini_model:
-                await interaction.followup.send("Summarization feature is unavailable (missing API key).", ephemeral=True)
-                return
+                logger.info("Sending user question prompt to Gemini (length: %s chars)", len(contents[1]["parts"][0]))
+                if not gemini_model:
+                    await interaction.followup.send("Summarization feature is unavailable (missing API key).", ephemeral=True)
+                    return
 
-            response = await gemini_model.generate_content_async(contents=contents)
+                response = await gemini_model.generate_content_async(contents=contents)
             if not response.parts:
                 await interaction.followup.send("AI 無法提供回應（可能被內容審核攔截）。")
                 return
@@ -105,7 +111,7 @@ class ConversationCog(commands.Cog):
             reply_content = f"{interaction.user.mention} 問了：{question}\n\n{answer}"
 
             record["summary"] = answer
-            summary_repository.insert_summary(record)
+            await write_db(summary_repository.insert_summary, record)
 
             await notification_service.dispatch(
                 record=record,
@@ -160,7 +166,7 @@ class ConversationCog(commands.Cog):
                 prompt=prompt,
                 summary=answer,
             )
-            summary_repository.insert_summary(record)
+            await write_db(summary_repository.insert_summary, record)
 
             await notification_service.dispatch(
                 record=record,
@@ -220,7 +226,7 @@ class ConversationCog(commands.Cog):
                 prompt=prompt,
                 summary=answer,
             )
-            summary_repository.insert_summary(record)
+            await write_db(summary_repository.insert_summary, record)
 
             await notification_service.dispatch(
                 record=record,

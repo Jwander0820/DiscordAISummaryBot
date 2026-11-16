@@ -1,16 +1,67 @@
 """Shared Components V2 cards for Threads, Facebook and Instagram previews."""
 from __future__ import annotations
 
+import time
 from typing import Optional, Sequence
 
 import discord
 from discord.errors import HTTPException, NotFound
 
-from .sender import delete_preview_messages
+from .sender import delete_preview_messages, live_preview_view
 from .text import TextSpan, coalesce_text_spans
 
 
 MAX_TEXT_UNITS = 4000
+NOT_OWNER_MESSAGE = "只有分享這則連結的人可以刪除預覽。"
+DELETE_EXPIRED_MESSAGE = "這個刪除按鈕已逾時。"
+
+
+async def _reject_non_owner(interaction: discord.Interaction, owner_id: Optional[int]) -> bool:
+    if owner_id is None or getattr(interaction.user, "id", None) == owner_id:
+        return False
+    await interaction.response.send_message(NOT_OWNER_MESSAGE, ephemeral=True)
+    return True
+
+
+class PreviewDeleteButton(
+    discord.ui.DynamicItem[discord.ui.Button],
+    template=r"social-preview:delete:(?P<owner>[0-9]+|any):(?P<expires>[0-9]+)",
+):
+    """🗑️ whose owner and expiry travel in the custom_id, so it survives a restart.
+
+    Discord stores the custom_id in the message and sends it back on click; the bot
+    registers this one template at startup and keeps nothing per message.
+    """
+
+    # Share-record cleanup for previews whose sending process is gone; bound at startup.
+    on_deleted = None
+
+    def __init__(self, owner_id: Optional[int] = None, expires_at: int = 0, preview=None) -> None:
+        super().__init__(discord.ui.Button(label="", style=discord.ButtonStyle.gray, emoji="🗑️",
+                                           custom_id=self.build_id(owner_id, expires_at)))
+        self.owner_id = owner_id
+        self.expires_at = expires_at
+        self.preview = preview
+
+    @staticmethod
+    def build_id(owner_id: Optional[int], expires_at: int) -> str:
+        return f"social-preview:delete:{'any' if owner_id is None else owner_id}:{expires_at}"
+
+    @classmethod
+    async def from_custom_id(cls, interaction, item, match):
+        owner = match["owner"]
+        return cls(None if owner == "any" else int(owner), int(match["expires"]))
+
+    async def callback(self, interaction: discord.Interaction) -> None:
+        if self.expires_at and time.time() >= self.expires_at:
+            await interaction.response.send_message(DELETE_EXPIRED_MESSAGE, ephemeral=True)
+            return
+        # A click always arrives on a fresh instance; in-memory state is found by message.
+        preview = self.preview or live_preview_view(getattr(interaction.message, "id", None))
+        if preview is not None:
+            await preview._delete(interaction)
+        elif not await _reject_non_owner(interaction, self.owner_id):
+            await delete_preview_messages(interaction, (), on_deleted=type(self).on_deleted)
 
 
 def _escape_link_label(text: str) -> str:
@@ -94,6 +145,8 @@ class SocialPreviewView(discord.ui.LayoutView):
         self.related_message_ids: list[int] = []
         self.delivery_complete = None
         self.on_deleted = None
+        self._delete_button = PreviewDeleteButton(
+            expires_at=int(time.time() + timeout) if timeout else 0, preview=self)
         if media_spoilers is not None and len(media_spoilers) != len(media_urls):
             raise ValueError("Media spoiler flags must match the gallery items")
 
@@ -115,9 +168,7 @@ class SocialPreviewView(discord.ui.LayoutView):
             self.add_item(card)
 
         controls = discord.ui.ActionRow()
-        delete_button = discord.ui.Button(label="", style=discord.ButtonStyle.gray, emoji="🗑️")
-        delete_button.callback = self._delete
-        controls.add_item(delete_button)
+        controls.add_item(self._delete_button)
         controls.add_item(discord.ui.Button(label="原連結", style=discord.ButtonStyle.link, url=original_url))
         if video_url and len(video_url) <= 512:
             controls.add_item(discord.ui.Button(label="影片直連", style=discord.ButtonStyle.link, url=video_url))
@@ -128,16 +179,27 @@ class SocialPreviewView(discord.ui.LayoutView):
         else:
             self.add_item(controls)
 
+    @property
+    def owner_id(self) -> Optional[int]:
+        """Set when the preview is sent for a member; None leaves the button unrestricted."""
+        return self._delete_button.owner_id
+
+    @owner_id.setter
+    def owner_id(self, value: Optional[int]) -> None:
+        button = self._delete_button
+        button.owner_id = value
+        button.custom_id = button.build_id(value, button.expires_at)
+
     async def _delete(self, interaction: discord.Interaction) -> None:
+        if await _reject_non_owner(interaction, self.owner_id):
+            return
         if self.delivery_complete is not None and not self.delivery_complete.is_set():
             await interaction.response.defer(ephemeral=True)
             await self.delivery_complete.wait()
         await delete_preview_messages(interaction, self.related_message_ids, on_deleted=self.on_deleted)
 
     async def on_timeout(self) -> None:
-        for item in self.walk_children():
-            if isinstance(item, discord.ui.Button) and item.url is None:
-                item.disabled = True
+        self._delete_button.item.disabled = True
         if self.message is not None:
             try:
                 # Removing the view would also remove the text and the video.

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 from typing import Optional
@@ -15,6 +16,8 @@ from ...integrations.gmail_gateway import (
 from .discord_forwarder import forward_notify_to_channel
 
 logger = logging.getLogger("discord_digest_bot")
+# Gmail uses blocking HTTP clients: run it in a thread and stop waiting after this long.
+GMAIL_SEND_TIMEOUT_SECONDS = 30.0
 
 
 class NotificationService:
@@ -45,14 +48,19 @@ class NotificationService:
         try:
             if gmail_notify_enabled() and gmail_send_to:
                 if error:
-                    message_id = send_error_notify(error, safe_record, gmail_send_to)
+                    send = (send_error_notify, error, safe_record, gmail_send_to)
                 elif deepfaker_subject:
-                    message_id = send_deepfaker_notify(safe_record, gmail_send_to, deepfaker_subject)
+                    send = (send_deepfaker_notify, safe_record, gmail_send_to, deepfaker_subject)
                 else:
-                    message_id = send_sarn_notify(safe_record, gmail_send_to)
+                    send = (send_sarn_notify, safe_record, gmail_send_to)
+                message_id = await asyncio.wait_for(asyncio.to_thread(*send), GMAIL_SEND_TIMEOUT_SECONDS)
                 email_sent = True
             elif not gmail_notify_enabled():
                 logger.info("Gmail notify disabled by GMAIL_NOTIFY_ENABLED; skipped command email.")
+        except asyncio.TimeoutError:
+            # The worker thread may still finish; delivery is unconfirmed, so report it as failed.
+            email_sent = False
+            logger.error("發信逾時（%s 秒），不再等待；Discord 通知照常轉發。", GMAIL_SEND_TIMEOUT_SECONDS)
         except Exception as notify_err:
             email_sent = False
             logger.error("發信失敗：%s", notify_err, exc_info=True)

@@ -79,5 +79,39 @@ class ConversationReplyLengthTests(unittest.IsolatedAsyncioTestCase):
                 self.assertTrue(all(len(call.args[0].encode("utf-16-le")) // 2 <= 2000 for call in sender.await_args_list))
 
 
+class HistoryCommandQueueTests(unittest.IsolatedAsyncioTestCase):
+    async def test_same_channel_history_questions_run_one_at_a_time(self):
+        import asyncio
+
+        active = peak = 0
+
+        async def slow_generate(contents):
+            nonlocal active, peak
+            active += 1
+            peak = max(peak, active)
+            await asyncio.sleep(0.01)
+            active -= 1
+            return types.SimpleNamespace(parts=[object()], text="答")
+
+        def interaction():
+            return types.SimpleNamespace(
+                user=types.SimpleNamespace(mention="<@2001>", name="synthetic", global_name=None),
+                guild=object(), client=object(), response=types.SimpleNamespace(defer=AsyncMock()),
+                followup=types.SimpleNamespace(send=AsyncMock()))
+
+        channel = types.SimpleNamespace(id=4001, name="synthetic")
+        model = types.SimpleNamespace(generate_content_async=slow_generate)
+        with patch.object(conversation, "_require_text_channel", return_value=channel),              patch.object(conversation, "collect_non_bot_messages", AsyncMock(return_value=[object()])),              patch.object(conversation, "format_message_history", return_value="synthetic history"),              patch.object(conversation, "gemini_model", model),              patch.object(conversation.summary_repository, "insert_summary", return_value=True),              patch.object(conversation.notification_service, "dispatch", AsyncMock()):
+            cog = conversation.ConversationCog(None)
+            method = cog.ask_about_conversation
+            callback = getattr(method, "callback", None)
+            interactions = [interaction() for _ in range(3)]
+            await asyncio.gather(*(
+                callback(cog, item, "問") if callback else method(item, "問") for item in interactions))
+
+        self.assertEqual(peak, 1)
+        self.assertTrue(all(item.followup.send.await_count == 1 for item in interactions))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1,3 +1,4 @@
+import asyncio
 import importlib
 import sys
 import types
@@ -136,6 +137,39 @@ class SocialPreviewCogTests(unittest.IsolatedAsyncioTestCase):
         self.instagram_stub.handle_instagram_in_message.assert_not_awaited()
         self.facebook_stub.handle_facebook_in_message.assert_not_awaited()
         self.assertEqual(self.cog_module.is_social_preview_enabled.call_count, 1)
+
+    async def test_setting_lookup_timeout_uses_env_default(self):
+        self.facebook_stub.extract_facebook_urls.return_value = ["https://facebook.com/demo"]
+        lookups = []
+
+        async def timed_out(operation, *args, timeout):
+            lookups.append((operation, args, timeout))
+            raise asyncio.TimeoutError
+
+        self.cog_module.run_db_call = timed_out
+        for env_default in (True, False):
+            with self.subTest(env_default=env_default):
+                self.cog_module.env_platform_enabled = Mock(return_value=env_default)
+                self.facebook_stub.handle_facebook_in_message.reset_mock()
+                with self.assertLogs("discord_digest_bot", level="WARNING"):
+                    await self.cog.on_message(FakeMessage("https://facebook.com/demo"))
+                self.cog_module.env_platform_enabled.assert_called_once_with("facebook")
+                self.assertEqual(self.facebook_stub.handle_facebook_in_message.await_count, int(env_default))
+        self.assertEqual(lookups[0], (self.cog_module.is_social_preview_enabled, ("123", "facebook"), 5.0))
+
+    async def test_setting_lookup_runs_on_the_database_worker(self):
+        import threading
+
+        self.facebook_stub.extract_facebook_urls.return_value = ["https://facebook.com/demo"]
+        lookup_threads = []
+        self.cog_module.is_social_preview_enabled = Mock(
+            side_effect=lambda guild_id, platform: lookup_threads.append(threading.get_ident()) or True)
+
+        await self.cog.on_message(FakeMessage("https://facebook.com/demo"))
+
+        self.assertEqual(len(lookup_threads), 1)
+        self.assertNotEqual(lookup_threads[0], threading.get_ident())
+        self.facebook_stub.handle_facebook_in_message.assert_awaited_once()
 
 
 if __name__ == "__main__":

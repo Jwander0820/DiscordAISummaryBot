@@ -124,5 +124,36 @@ class ChatHistoryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(result), 20)
 
 
+class HistoryCommandGateTests(unittest.IsolatedAsyncioTestCase):
+    async def test_same_channel_queues_and_other_channels_do_not_wait(self):
+        import asyncio
+
+        active, peak, running, overall_peak = {}, {}, 0, 0
+
+        async def command(channel_id):
+            nonlocal running, overall_peak
+            async with history.history_command_gate(channel_id):
+                active[channel_id] = active.get(channel_id, 0) + 1
+                peak[channel_id] = max(peak.get(channel_id, 0), active[channel_id])
+                running += 1
+                overall_peak = max(overall_peak, running)
+                await asyncio.sleep(0.01)
+                running -= 1
+                active[channel_id] -= 1
+
+        await asyncio.gather(command(10), command(10), command(10), command(20))
+
+        self.assertEqual(peak, {10: 1, 20: 1})
+        self.assertEqual(overall_peak, 2)
+
+    async def test_idle_channel_gate_is_not_retained(self):
+        import gc
+
+        async with history.history_command_gate(30):
+            self.assertIn(30, history._history_gates)
+        gc.collect()
+        self.assertNotIn(30, history._history_gates)
+
+
 if __name__ == "__main__":
     unittest.main()

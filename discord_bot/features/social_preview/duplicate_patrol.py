@@ -29,6 +29,14 @@ async def send_registered_preview(message, views, *, send, platform, url, previe
                       on_deleted=social_duplicate_service.forget_previews)
 
 
+def register_preview_delete_button(bot):
+    """Keep 🗑️ working on previews sent before a restart, share-record cleanup included."""
+    from .preview_view import PreviewDeleteButton  # Needs the real SDK's Components V2.
+
+    PreviewDeleteButton.on_deleted = social_duplicate_service.forget_previews
+    bot.add_dynamic_items(PreviewDeleteButton)
+
+
 async def _announce(message, previous, *, share_count=2, taunt_text=None):
     mentions = discord.AllowedMentions(everyone=False, users=[discord.Object(id=message.author.id)],
                                        roles=False, replied_user=False)

@@ -56,6 +56,8 @@ async def send_database_event(bot, event: DatabaseEvent) -> None:
 
 async def run_database_notifications(bot, *, health: DatabaseHealth = database_health) -> None:
     """One event consumer, not a DB polling loop; startup events wait for Discord ready."""
+    # Repositories now run on a worker thread; they hand events back to this loop.
+    health.bind_loop(asyncio.get_running_loop())
     while True:
         event = await health.events.get()
         try:

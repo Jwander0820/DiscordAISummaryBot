@@ -11,6 +11,15 @@ from discord.errors import Forbidden, HTTPException, InteractionResponded, NotFo
 logger = logging.getLogger("discord_digest_bot")
 PREVIEW_WEBHOOK_NAME = "digest-preview-relay"
 
+# Previews that still need in-memory state, by message id: a group being delivered,
+# or a multi-page group whose pages are deleted together. Everything else is handled
+# from the button's custom_id alone, and this is empty again after a restart.
+_live_views: dict = {}
+
+
+def live_preview_view(message_id):
+    return _live_views.get(message_id)
+
 
 def log_preview_link(message, *, platform: str, url: str) -> None:
     """One consistent activity line for every supported social preview."""
@@ -189,9 +198,12 @@ async def send_preview_group(message: discord.Message, views: Sequence, *, on_de
     """Send every V2 page, link their delete buttons, and roll back partial groups."""
     sent_messages = []
     complete = asyncio.Event()
+    # Only the member who shared the link may delete its preview pages.
+    owner_id = getattr(getattr(message, "author", None), "id", None)
     for view in views:
         view.delivery_complete = complete
         view.on_deleted = on_deleted
+        view.owner_id = owner_id
     try:
         for view in views:
             kwargs = {"view": view}
@@ -199,6 +211,7 @@ async def send_preview_group(message: discord.Message, views: Sequence, *, on_de
                 kwargs["files"] = list(view.files)
             sent = await send_preview_as_author(message, **kwargs)
             view.message = sent
+            _live_views[sent.id] = view
             sent_messages.append(sent)
             for sent_view in views:
                 if sent_view.message is not None:
@@ -210,7 +223,9 @@ async def send_preview_group(message: discord.Message, views: Sequence, *, on_de
     except (Exception, asyncio.CancelledError):
         for view in views:
             view.stop()
-        rollback = asyncio.create_task(_rollback_preview_messages(message, sent_messages, on_deleted=on_deleted))
+        for sent in sent_messages:
+            _live_views.pop(sent.id, None)
+        rollback =asyncio.create_task(_rollback_preview_messages(message, sent_messages, on_deleted=on_deleted))
         cancelled_during_cleanup = False
         while True:
             try:
@@ -228,11 +243,14 @@ async def send_preview_group(message: discord.Message, views: Sequence, *, on_de
         return sent_messages
     finally:
         complete.set()
+        if len(sent_messages) == 1:
+            # A single page needs nothing beyond its custom_id once delivery is settled.
+            _live_views.pop(sent_messages[0].id, None)
         for view in views:
             for file in view.files:
                 file.close()
-            # Interactive views may live until restart; retain only CDN/attachment
-            # references after sending, not the in-memory image buffers.
+            # A multi-page or timed view may live until restart; retain only
+            # CDN/attachment references after sending, not the image buffers.
             view.files.clear()
 
 
@@ -262,6 +280,8 @@ async def delete_preview_messages(
                 deleted_ids.append(message_id)
             except (NotFound, HTTPException, AttributeError):
                 continue
+    for message_id in deleted_ids:
+        _live_views.pop(message_id, None)
     guild = getattr(interaction, "guild", None)
     if on_deleted is not None and guild is not None and channel is not None and deleted_ids:
         if not await on_deleted(guild.id, channel.id, deleted_ids):

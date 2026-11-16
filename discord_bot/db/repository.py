@@ -3,10 +3,12 @@ from __future__ import annotations
 import logging
 import os
 import sqlite3
+import threading
 import time
 from typing import Any, Optional
 
 from .health import database_health
+from .worker import POSTGRES_KEEPALIVE_OPTIONS, synchronized
 from .schema import POSTGRES_CREATE_SUMMARIES_SQL, SQLITE_CREATE_SUMMARIES_SQL
 
 logger = logging.getLogger("discord_digest_bot")
@@ -27,7 +29,10 @@ class SummaryRepository:
         self._initialized = False
         self._last_init_attempt: Optional[float] = None
         self.retry_interval_seconds = retry_interval_seconds
+        # Public methods run on the DB worker thread as well as at startup.
+        self._lock = threading.RLock()
 
+    @synchronized
     def init(self, *, force: bool = False) -> bool:
         """初始化 repository。
 
@@ -69,7 +74,7 @@ class SummaryRepository:
             return
 
         try:
-            self.conn = psycopg2.connect(database_url, connect_timeout=5)
+            self.conn = psycopg2.connect(database_url, connect_timeout=5, **POSTGRES_KEEPALIVE_OPTIONS)
             self.cursor = self.conn.cursor()
             self.cursor.execute(POSTGRES_CREATE_SUMMARIES_SQL)
             self.conn.commit()
@@ -82,7 +87,7 @@ class SummaryRepository:
     def _init_sqlite(self) -> None:
         sqlite_path = os.getenv("SQLITE_PATH", "summaries.db")
         try:
-            self.conn = sqlite3.connect(sqlite_path)
+            self.conn = sqlite3.connect(sqlite_path, check_same_thread=False)
             self.cursor = self.conn.cursor()
             self.cursor.execute(SQLITE_CREATE_SUMMARIES_SQL)
             self.conn.commit()
@@ -92,6 +97,7 @@ class SummaryRepository:
             logger.error("❌ SQLite 初始化失敗，已停用 DB 寫入: %s", exc, exc_info=True)
             self._mark_unavailable(error=exc)
 
+    @synchronized
     def close(self) -> None:
         self._close_connection()
         self._initialized = False
@@ -124,6 +130,7 @@ class SummaryRepository:
     def _ready(self) -> bool:
         return self.db_enabled and self.cursor is not None and self.conn is not None
 
+    @synchronized
     def insert_summary(self, record: dict) -> bool:
         """寫入一筆 summaries record。"""
         if not self._ensure_ready():

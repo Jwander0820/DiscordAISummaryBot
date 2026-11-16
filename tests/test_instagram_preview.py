@@ -3,7 +3,7 @@ import types
 import unittest
 from unittest.mock import AsyncMock, patch
 
-from tests.support import isolated_discord_suite
+from tests.support import isolated_discord_suite, view_buttons
 
 load_tests = isolated_discord_suite(__name__)
 
@@ -62,7 +62,7 @@ class InstagramPreviewTests(unittest.IsolatedAsyncioTestCase):
                     self.assertIn("Instagram", card.children[0].content)
                     self.assertFalse(card.children[0].content.startswith("||"))
                     self.assertEqual(view.children[0].content, "我的留言")
-                    buttons = [x for x in view.walk_children() if isinstance(x, discord.ui.Button)]
+                    buttons = view_buttons(view)
                     self.assertEqual([x.url for x in buttons], [None, URL])
                     self.assertEqual(str(buttons[0].emoji), "🗑️")
                     cleanup.assert_awaited_once_with(message, platform="Instagram", url=URL)
@@ -121,7 +121,7 @@ class InstagramPreviewTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([m.media.url for m in gallery(view)], [video])
         self.assertTrue(all(m.spoiler for m in gallery(view)))
         self.assertFalse(next(x for x in view.children if isinstance(x, discord.ui.Container)).spoiler)
-        buttons = [x.url for x in view.walk_children() if isinstance(x, discord.ui.Button)]
+        buttons = [x.url for x in view_buttons(view)]
         self.assertIn(url, buttons)
         self.assertNotIn("kkinstagram", str(view.to_components()))
         download.assert_not_awaited()
@@ -229,6 +229,27 @@ class InstagramPreviewTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(event["trace_id"])
         self.assertNotIn("synthetic-secret", " ".join(logs.output))
         cleanup.assert_not_awaited()
+
+
+class InstagramFetchGateTests(unittest.IsolatedAsyncioTestCase):
+    async def test_concurrent_previews_fetch_instagram_one_at_a_time(self):
+        import asyncio
+
+        active = peak = 0
+
+        async def slow_fetch(_func, url, **_kwargs):
+            nonlocal active, peak
+            active += 1
+            peak = max(peak, active)
+            await asyncio.sleep(0.01)
+            active -= 1
+            return InstagramPost(url=url, shortcode="ABC123", preview_error="not_found")
+
+        with patch.object(preview.asyncio, "to_thread", new=slow_fetch):
+            previews = await asyncio.gather(*(preview.build_instagram_preview(URL) for _ in range(3)))
+
+        self.assertEqual(peak, 1)
+        self.assertEqual([item.preview_error for item in previews], ["not_found"] * 3)
 
 
 if __name__ == "__main__":

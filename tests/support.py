@@ -200,6 +200,14 @@ def install_discord_stub():
     return discord_stub
 
 
+def view_buttons(view):
+    """Buttons in send order; a persistent (dynamic) button counts as the button it sends."""
+    import discord
+
+    items = (getattr(item, "item", item) for item in view.walk_children())
+    return [item for item in items if isinstance(item, discord.ui.Button)]
+
+
 def reload_module(module_name: str):
     sys.modules.pop(module_name, None)
     return importlib.import_module(module_name)

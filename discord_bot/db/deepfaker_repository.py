@@ -3,10 +3,12 @@ from __future__ import annotations
 import logging
 import os
 import sqlite3
+import threading
 import time
 from typing import Any, Optional
 
 from .health import database_health
+from .worker import POSTGRES_KEEPALIVE_OPTIONS, synchronized
 from .schema import (
     CREATE_DEEPFAKER_EVENT_INDEXES_SQL,
     DEEPFAKER_EVENT_COLUMNS,
@@ -34,7 +36,10 @@ class DeepFakerRepository:
         self._initialized = False
         self._last_init_attempt: Optional[float] = None
         self.retry_interval_seconds = retry_interval_seconds
+        # Public methods run on the DB worker thread as well as at startup.
+        self._lock = threading.RLock()
 
+    @synchronized
     def init(self, *, force: bool = False) -> bool:
         if self._initialized and not force:
             return self._ready
@@ -69,7 +74,7 @@ class DeepFakerRepository:
             return
 
         try:
-            self.conn = psycopg2.connect(database_url, connect_timeout=5)
+            self.conn = psycopg2.connect(database_url, connect_timeout=5, **POSTGRES_KEEPALIVE_OPTIONS)
             self.cursor = self.conn.cursor()
             self.cursor.execute(POSTGRES_CREATE_DEEPFAKER_EVENTS_SQL)
             for index_sql in CREATE_DEEPFAKER_EVENT_INDEXES_SQL:
@@ -84,7 +89,7 @@ class DeepFakerRepository:
     def _init_sqlite(self) -> None:
         sqlite_path = os.getenv("SQLITE_PATH", "summaries.db")
         try:
-            self.conn = sqlite3.connect(sqlite_path)
+            self.conn = sqlite3.connect(sqlite_path, check_same_thread=False)
             self.cursor = self.conn.cursor()
             self.cursor.execute(SQLITE_CREATE_DEEPFAKER_EVENTS_SQL)
             for index_sql in CREATE_DEEPFAKER_EVENT_INDEXES_SQL:
@@ -96,6 +101,7 @@ class DeepFakerRepository:
             logger.error("DeepFaker SQLite 紀錄表初始化失敗: %s", exc, exc_info=True)
             self._mark_unavailable(error=exc)
 
+    @synchronized
     def close(self) -> None:
         self._close_connection()
         self._initialized = False
@@ -124,6 +130,7 @@ class DeepFakerRepository:
         self._close_connection()
         database_health.failed("deepfaker_events", self.db_type, operation, error=error, reason=reason)
 
+    @synchronized
     def insert_event(self, record: dict[str, Any]) -> bool:
         if not self._ensure_ready():
             logger.warning("insert_event: DeepFaker DB unavailable，跳過寫入")

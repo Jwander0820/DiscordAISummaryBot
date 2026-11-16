@@ -3,11 +3,13 @@ from __future__ import annotations
 import logging
 import os
 import sqlite3
+import threading
 import time
 from datetime import datetime, timezone
 from typing import Any, Optional
 
 from .health import database_health
+from .worker import POSTGRES_KEEPALIVE_OPTIONS, synchronized
 from .schema import (
     POSTGRES_CREATE_GUILD_SOCIAL_PREVIEW_SETTINGS_SQL,
     SQLITE_CREATE_GUILD_SOCIAL_PREVIEW_SETTINGS_SQL,
@@ -33,7 +35,10 @@ class SocialPreviewSettingsRepository:
         self._initialized = False
         self._last_init_attempt: Optional[float] = None
         self.retry_interval_seconds = retry_interval_seconds
+        # Public methods run on the DB worker thread as well as at startup.
+        self._lock = threading.RLock()
 
+    @synchronized
     def init(self, *, force: bool = False) -> bool:
         if self._initialized and not force:
             return self._ready
@@ -71,7 +76,7 @@ class SocialPreviewSettingsRepository:
             return
 
         try:
-            self.conn = psycopg2.connect(database_url, connect_timeout=5)
+            self.conn = psycopg2.connect(database_url, connect_timeout=5, **POSTGRES_KEEPALIVE_OPTIONS)
             self.cursor = self.conn.cursor()
             self.cursor.execute(POSTGRES_CREATE_GUILD_SOCIAL_PREVIEW_SETTINGS_SQL)
             self.conn.commit()
@@ -89,7 +94,7 @@ class SocialPreviewSettingsRepository:
             sqlite_path,
         )
         try:
-            self.conn = sqlite3.connect(sqlite_path)
+            self.conn = sqlite3.connect(sqlite_path, check_same_thread=False)
             self.cursor = self.conn.cursor()
             self.cursor.execute(SQLITE_CREATE_GUILD_SOCIAL_PREVIEW_SETTINGS_SQL)
             self.conn.commit()
@@ -99,6 +104,7 @@ class SocialPreviewSettingsRepository:
             logger.error("Social Preview guild settings SQLite 初始化失敗: %s", exc, exc_info=True)
             self._mark_unavailable(error=exc, operation="initialize")
 
+    @synchronized
     def close(self) -> None:
         self._close_connection()
         self._initialized = False
@@ -130,6 +136,7 @@ class SocialPreviewSettingsRepository:
         self._close_connection()
         database_health.failed("guild_social_preview_settings", self.db_type, operation, error=error, reason=reason)
 
+    @synchronized
     def get_setting(self, guild_id: str, platform: str) -> Optional[bool]:
         if not self._ensure_ready():
             return None
@@ -149,6 +156,7 @@ class SocialPreviewSettingsRepository:
             return None
         return bool(row[0])
 
+    @synchronized
     def set_setting(
         self,
         guild_id: str,
@@ -181,6 +189,7 @@ class SocialPreviewSettingsRepository:
             self._mark_unavailable(error=exc, operation="write")
             return False
 
+    @synchronized
     def clear_setting(self, guild_id: str, platform: str) -> bool:
         if not self._ensure_ready():
             logger.warning("clear_setting: Social Preview settings DB unavailable")
@@ -199,6 +208,7 @@ class SocialPreviewSettingsRepository:
             self._mark_unavailable(error=exc, operation="write")
             return False
 
+    @synchronized
     def list_guild_settings(self, guild_id: str) -> dict[str, bool]:
         if not self._ensure_ready():
             return {}
@@ -212,6 +222,7 @@ class SocialPreviewSettingsRepository:
             self._mark_unavailable(error=exc)
             return {}
 
+    @synchronized
     def is_available(self) -> bool:
         """Return current availability, retrying a failed initialization when due."""
         return self._ensure_ready()

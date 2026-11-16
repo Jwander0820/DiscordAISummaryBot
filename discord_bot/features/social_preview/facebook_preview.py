@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 import re
@@ -14,6 +15,7 @@ from .download import (
     MAX_IMAGE_DOWNLOAD_BYTES,
     download_bytes_limited,
 )
+from .fetch_gate import fetch_gate
 from .media_gallery import prepare_gallery
 from .sender import cleanup_source_message, log_preview_link, send_preview_group
 from .duplicate_patrol import send_registered_preview
@@ -365,7 +367,8 @@ async def _fetch_html_with_aiohttp(url: str) -> FacebookPostData:
                     last_reason = "login_required"
                     continue
 
-                post = _extract_page_data(html, final_url)
+                # Up to 8 MiB of HTML: parse it in a thread, not on the event loop.
+                post = await asyncio.to_thread(_extract_page_data, html, final_url)
                 post.status = status
                 if status < 400 and (post.title or post.has_content):
                     return post
@@ -453,7 +456,9 @@ async def build_facebook_preview(
     spoiler: bool = False,
 ) -> FacebookPreview:
     """取得 V2 所需文字、圖片附件與官方影片直連。"""
-    post = await _fetch_og_data(url)
+    # 同時多則 Facebook 連結依序抓取；圖片下載走 CDN，不在閘門內。
+    async with fetch_gate("facebook"):
+        post = await _fetch_og_data(url)
 
     embed = discord.Embed(
         title=(post.title or "Facebook 貼文")[:256],

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 from typing import Any, Optional
@@ -20,6 +21,14 @@ GEMINI_BUSY_MESSAGE = "SERN 目前忙線中，觀測世界線的人太多了。�
 GEMINI_RATE_LIMIT_MESSAGE = "SERN 收到的請求太多了，請稍後再試一次。"
 GEMINI_TIMEOUT_MESSAGE = "SERN 的回應超時了，請稍後再試一次。"
 GEMINI_ERROR_MESSAGE = "SERN 暫時無法連上 AI 服務，請稍後再試一次。"
+
+# Upper bound for one model request. Long summaries legitimately take a while, so this
+# only stops a request that hangs; the history commands hold their channel queue meanwhile.
+GEMINI_REQUEST_TIMEOUT_SECONDS = 300.0
+
+
+class GeminiRequestTimeout(TimeoutError):
+    """One Gemini request exceeded ``GEMINI_REQUEST_TIMEOUT_SECONDS``."""
 
 SUMMARY_MODEL_NAMES = (
     "gemini-3.8-flash",
@@ -50,6 +59,8 @@ def _error_status_code(exc: Exception) -> Optional[int]:
 
 def gemini_user_message(exc: Exception) -> Optional[str]:
     """Return a safe Discord message when an exception came from Gemini."""
+    if isinstance(exc, GeminiRequestTimeout):
+        return GEMINI_TIMEOUT_MESSAGE
     status_code = _error_status_code(exc)
     error_text = str(exc).upper()
     error_module = exc.__class__.__module__
@@ -103,7 +114,12 @@ class GeminiAsyncModel:
                 kwargs["config"] = config
 
             try:
-                return await self.client.aio.models.generate_content(**kwargs)
+                return await asyncio.wait_for(
+                    self.client.aio.models.generate_content(**kwargs), GEMINI_REQUEST_TIMEOUT_SECONDS)
+            except asyncio.TimeoutError as exc:
+                # A hang is not a busy signal; waiting again on every fallback model would triple it.
+                raise GeminiRequestTimeout(
+                    f"Gemini request exceeded {GEMINI_REQUEST_TIMEOUT_SECONDS:g}s: model={model_name}") from exc
             except Exception as exc:
                 has_fallback = index + 1 < len(self.model_names)
                 if not has_fallback or not _is_gemini_busy_error(exc):

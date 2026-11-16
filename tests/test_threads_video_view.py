@@ -7,9 +7,9 @@ import tempfile
 import time
 import types
 import unittest
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
-from tests.support import isolated_discord_suite
+from tests.support import isolated_discord_suite, view_buttons
 
 if "dotenv" not in sys.modules:
     dotenv_stub = types.ModuleType("dotenv")
@@ -48,6 +48,11 @@ def make_views(**overrides):
 
 def media_items(view):
     return [entry for item in view.walk_children() if isinstance(item, discord.ui.MediaGallery) for entry in item.items]
+
+
+def delete_button(view):
+    from discord_bot.features.social_preview.preview_view import PreviewDeleteButton
+    return next(item for item in view.walk_children() if isinstance(item, PreviewDeleteButton))
 
 
 def make_source(content):
@@ -266,8 +271,7 @@ class SocialPreviewViewTests(unittest.IsolatedAsyncioTestCase):
                     message=types.SimpleNamespace(id=1100, delete=AsyncMock(), channel=channel),
                     user=types.SimpleNamespace(global_name="tester"),
                 )
-                button = next(item for item in view.walk_children()
-                              if isinstance(item, discord.ui.Button) and item.url is None)
+                button = delete_button(view)
                 with patch.object(duplicate_service, "social_duplicate_service", service):
                     await button.callback(interaction)
                 repost = ShareEvent("1", "10", "threads", "101", "42", "Video001", POST_URL, "1101", time.time())
@@ -291,7 +295,7 @@ class SocialPreviewViewTests(unittest.IsolatedAsyncioTestCase):
             items = media_items(view)
             self.assertEqual(len(items), 1)
             self.assertEqual(items[0].media.url, VIDEO_URL)
-        buttons = [item for item in view.walk_children() if isinstance(item, discord.ui.Button)]
+        buttons = view_buttons(view)
         self.assertIsNone(buttons[0].url)
         self.assertEqual(str(buttons[0].emoji), "🗑️")
         self.assertEqual(buttons[1].url, POST_URL)
@@ -308,7 +312,7 @@ class SocialPreviewViewTests(unittest.IsolatedAsyncioTestCase):
         links = {item.label: item.url for item in view.walk_children() if isinstance(item, discord.ui.Button) and item.url}
         self.assertEqual(links["原連結"], canonical)
         self.assertEqual(links["影片直連"], "https://scontent.cdninstagram.com/first.mp4")
-        buttons = [item for item in view.walk_children() if isinstance(item, discord.ui.Button)]
+        buttons = view_buttons(view)
         self.assertEqual([button.url for button in buttons], [None, canonical, links["影片直連"]])
 
     def test_threads_username_underscores_are_not_escaped_inside_link_label(self):
@@ -338,10 +342,12 @@ class SocialPreviewViewTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn(r"||劇透前 \|\|內文自己的遮罩\|\| 劇透後||", texts)
         self.assertIn(f"**作者**\n[Threads @demo](<{POST_URL}>)", texts)
         controls = next(item for item in card.children if isinstance(item, discord.ui.ActionRow))
-        self.assertIsNone(controls.children[0].url)
-        self.assertEqual(controls.children[1].url, POST_URL)
-        self.assertTrue(any(item.url == POST_URL for item in controls.children))
-        self.assertTrue(any(item.url is None for item in controls.children))
+        self.assertIs(controls.children[0], delete_button(view))
+        row = [getattr(item, "item", item) for item in controls.children]
+        self.assertIsNone(row[0].url)
+        self.assertEqual(row[1].url, POST_URL)
+        self.assertTrue(any(item.url == POST_URL for item in row))
+        self.assertTrue(any(item.url is None for item in row))
         self.assertFalse(any(isinstance(item, discord.ui.ActionRow) for item in view.children))
 
     def test_unforced_partial_text_spoiler_is_preserved_without_masking_media(self):
@@ -468,7 +474,7 @@ class SocialPreviewViewTests(unittest.IsolatedAsyncioTestCase):
                 views = make_views(commentary=commentary, text=body, spoiler=spoiler)
                 comments, bodies = [], []
                 for view in views:
-                    buttons = [item for item in view.walk_children() if isinstance(item, discord.ui.Button)]
+                    buttons = view_buttons(view)
                     self.assertIsNone(buttons[0].url)
                     self.assertEqual(buttons[1].url, POST_URL)
                     texts = [item.content for item in view.walk_children() if isinstance(item, discord.ui.TextDisplay)]
@@ -502,6 +508,7 @@ class SocialPreviewViewTests(unittest.IsolatedAsyncioTestCase):
         for item in view.walk_children():
             if isinstance(item, discord.ui.Button):
                 self.assertEqual(item.disabled, item.url is None)
+        self.assertTrue(delete_button(view).item.disabled)
         self.assertEqual(view.message.edit.await_args.kwargs["allowed_mentions"].to_dict()["parse"], [])
 
     async def test_delete_button_removes_related_messages_and_tolerates_missing_one(self):
@@ -515,7 +522,7 @@ class SocialPreviewViewTests(unittest.IsolatedAsyncioTestCase):
             message=types.SimpleNamespace(delete=AsyncMock(), channel=channel),
             user=types.SimpleNamespace(global_name="tester"),
         )
-        button = next(item for item in view.walk_children() if isinstance(item, discord.ui.Button) and item.url is None)
+        button = delete_button(view)
         await button.callback(interaction)
         interaction.message.delete.assert_awaited_once()
         related.delete.assert_awaited_once()
@@ -697,3 +704,205 @@ class SocialPreviewViewTests(unittest.IsolatedAsyncioTestCase):
                     else:
                         self.assertEqual(media_items(view), [])
                     self.assertEqual(send.await_count, 1)
+
+
+class PreviewOwnerDeleteTests(unittest.IsolatedAsyncioTestCase):
+    @staticmethod
+    def interaction(user_id):
+        return types.SimpleNamespace(
+            guild=types.SimpleNamespace(id=1),
+            response=types.SimpleNamespace(send_message=AsyncMock(), defer=AsyncMock()),
+            message=types.SimpleNamespace(id=1100, delete=AsyncMock(), channel=types.SimpleNamespace(id=10)),
+            user=types.SimpleNamespace(id=user_id, global_name="tester"),
+        )
+
+    async def test_only_the_sharing_member_can_delete_the_preview(self):
+        from discord_bot.features.social_preview.preview_view import NOT_OWNER_MESSAGE
+
+        view, = make_views()
+        view.owner_id = 42
+        view.on_deleted = AsyncMock(return_value=True)
+
+        stranger = self.interaction(7)
+        button = delete_button(view)
+        await button.callback(stranger)
+        stranger.message.delete.assert_not_awaited()
+        view.on_deleted.assert_not_awaited()
+        stranger.response.send_message.assert_awaited_once_with(NOT_OWNER_MESSAGE, ephemeral=True)
+
+        owner = self.interaction(42)
+        await button.callback(owner)
+        owner.message.delete.assert_awaited_once()
+        view.on_deleted.assert_awaited_once_with(1, 10, [1100])
+
+    async def test_stranger_is_rejected_before_waiting_for_unfinished_delivery(self):
+        view, = make_views()
+        view.owner_id = 42
+        view.delivery_complete = asyncio.Event()  # Never set: a non-owner must not wait on it.
+
+        stranger = self.interaction(7)
+        await asyncio.wait_for(view._delete(stranger), timeout=1)
+        stranger.response.defer.assert_not_awaited()
+        stranger.message.delete.assert_not_awaited()
+
+    async def test_send_group_records_the_sharing_member_on_every_page(self):
+        from discord_bot.features.social_preview import sender
+
+        views = make_views(text="文" * 9000, video_url=None)
+        self.assertGreater(len(views), 1)
+        message = types.SimpleNamespace(author=types.SimpleNamespace(id=42))
+        sent = [types.SimpleNamespace(id=1100 + index) for index in range(len(views))]
+        with patch.object(sender, "send_preview_as_author", new=AsyncMock(side_effect=sent)):
+            await sender.send_preview_group(message, views)
+        self.assertEqual([view.owner_id for view in views], [42] * len(views))
+
+    async def test_view_without_an_owner_stays_unrestricted(self):
+        view, = make_views()
+        self.assertIsNone(view.owner_id)
+        anyone = self.interaction(7)
+        await view._delete(anyone)
+        anyone.message.delete.assert_awaited_once()
+
+
+class PersistentDeleteButtonTests(unittest.IsolatedAsyncioTestCase):
+    """The button must work from its custom_id alone, as it does after a restart."""
+
+    def setUp(self):
+        from discord_bot.features.social_preview import preview_view, sender
+        self.preview_view, self.sender = preview_view, sender
+        self.button_class = preview_view.PreviewDeleteButton
+        self.addCleanup(setattr, self.button_class, "on_deleted", self.button_class.on_deleted)
+        self.addCleanup(sender._live_views.clear)
+        sender._live_views.clear()
+
+    @staticmethod
+    def interaction(user_id, message):
+        return types.SimpleNamespace(
+            guild=types.SimpleNamespace(id=1), message=message, data={},
+            response=types.SimpleNamespace(send_message=AsyncMock(), defer=AsyncMock()),
+            followup=types.SimpleNamespace(send=AsyncMock()),
+            user=types.SimpleNamespace(id=user_id, global_name="tester"),
+        )
+
+    @staticmethod
+    def stored_message(view, message_id, channel=None):
+        """The message as Discord returns it: components only, no Python view."""
+        from discord.components import _component_factory
+        return types.SimpleNamespace(
+            id=message_id, components=[_component_factory(item) for item in view.to_components()],
+            flags=types.SimpleNamespace(components_v2=True), delete=AsyncMock(),
+            channel=channel or types.SimpleNamespace(id=10))
+
+    async def click_after_restart(self, message, custom_id, user_id):
+        from discord.ui.view import ViewStore
+        store = ViewStore(types.SimpleNamespace())
+        store.add_dynamic_items(self.button_class)
+        interaction = self.interaction(user_id, message)
+        store.dispatch_view(2, custom_id, interaction)
+        await asyncio.gather(*(task for task in asyncio.all_tasks() if task is not asyncio.current_task()))
+        return interaction
+
+    async def test_custom_id_carries_owner_and_expiry_within_discord_limits(self):
+        views = make_views(text="文" * 9000, video_url=None, timeout=None)
+        message = types.SimpleNamespace(author=types.SimpleNamespace(id=123456789012345678))
+        sent = [types.SimpleNamespace(id=2100 + index) for index in range(len(views))]
+        with patch.object(self.sender, "send_preview_as_author", new=AsyncMock(side_effect=sent)):
+            await self.sender.send_preview_group(message, views)
+        for view in views:
+            self.assertEqual(delete_button(view).custom_id, "social-preview:delete:123456789012345678:0")
+            self.assertTrue(view.is_persistent())
+        timed, = make_views(timeout=60)
+        expires = int(delete_button(timed).custom_id.rsplit(":", 1)[1])
+        self.assertAlmostEqual(expires, time.time() + 60, delta=5)
+        self.assertLessEqual(len(self.button_class.build_id(2 ** 64, 2 ** 40)), 100)
+
+    async def test_restarted_bot_enforces_owner_and_clears_share_record(self):
+        view, = make_views(timeout=None)
+        view.owner_id = 42
+        custom_id = delete_button(view).custom_id
+        message = self.stored_message(view, 2200)
+        self.button_class.on_deleted = AsyncMock(return_value=True)
+
+        stranger = await self.click_after_restart(message, custom_id, 7)
+        stranger.response.send_message.assert_awaited_once_with(self.preview_view.NOT_OWNER_MESSAGE, ephemeral=True)
+        message.delete.assert_not_awaited()
+        self.button_class.on_deleted.assert_not_awaited()
+
+        owner = await self.click_after_restart(message, custom_id, 42)
+        message.delete.assert_awaited_once()
+        self.button_class.on_deleted.assert_awaited_once_with(1, 10, [2200])
+        owner.followup.send.assert_not_awaited()
+
+    async def test_restarted_bot_reports_failed_share_cleanup(self):
+        view, = make_views(timeout=None)
+        view.owner_id = 42
+        message = self.stored_message(view, 2250)
+        self.button_class.on_deleted = AsyncMock(return_value=False)
+        owner = await self.click_after_restart(message, delete_button(view).custom_id, 42)
+        message.delete.assert_awaited_once()
+        self.assertIn("分享紀錄清理失敗", owner.followup.send.await_args.args[0])
+
+    async def test_expired_button_refuses_even_for_the_owner(self):
+        view, = make_views(timeout=None)
+        custom_id = self.button_class.build_id(42, int(time.time()) - 1)
+        delete_button(view).custom_id = custom_id
+        message = self.stored_message(view, 2300)
+        owner = await self.click_after_restart(message, custom_id, 42)
+        owner.response.send_message.assert_awaited_once_with(self.preview_view.DELETE_EXPIRED_MESSAGE, ephemeral=True)
+        message.delete.assert_not_awaited()
+
+    async def test_single_page_keeps_no_view_and_multi_page_group_is_deleted_together(self):
+        single = make_views(video_url=None, timeout=None)
+        author = types.SimpleNamespace(author=types.SimpleNamespace(id=42))
+        with patch.object(self.sender, "send_preview_as_author",
+                          new=AsyncMock(return_value=types.SimpleNamespace(id=2400))):
+            await self.sender.send_preview_group(author, single)
+        self.assertEqual(self.sender._live_views, {})
+
+        pages = make_views(text="文" * 9000, video_url=None, timeout=None)
+        for view in pages:
+            view.owner_id = 42  # Discord stores the custom_id the page was sent with.
+        channel = types.SimpleNamespace(id=10)
+        messages = [self.stored_message(view, 2500 + index, channel) for index, view in enumerate(pages)]
+        channel.fetch_message = AsyncMock(side_effect=lambda number: messages[number - 2500])
+        deleted = AsyncMock(return_value=True)
+        with patch.object(self.sender, "send_preview_as_author", new=AsyncMock(side_effect=messages)):
+            await self.sender.send_preview_group(author, pages, on_deleted=deleted)
+        self.assertEqual(set(self.sender._live_views), {item.id for item in messages})
+
+        # The click reaches a fresh button instance, exactly as the gateway delivers it.
+        await self.click_after_restart(messages[1], delete_button(pages[1]).custom_id, 42)
+        for item in messages:
+            item.delete.assert_awaited_once()
+        self.assertEqual(set(deleted.await_args.args[2]), {item.id for item in messages})
+        self.assertEqual(self.sender._live_views, {})
+
+    async def test_failed_group_leaves_no_view_behind(self):
+        pages = make_views(text="文" * 9000, video_url=None, timeout=None)
+        sent = types.SimpleNamespace(id=2600, delete=AsyncMock())
+        message = types.SimpleNamespace(author=types.SimpleNamespace(id=42), guild=None)
+        with patch.object(self.sender, "send_preview_as_author",
+                          new=AsyncMock(side_effect=[sent, RuntimeError("synthetic send failure")])):
+            with self.assertRaises(RuntimeError):
+                await self.sender.send_preview_group(message, pages)
+        sent.delete.assert_awaited_once()
+        self.assertEqual(self.sender._live_views, {})
+
+    async def test_stopping_one_preview_keeps_the_shared_template_registered(self):
+        from discord.ui.view import ViewStore
+        store = ViewStore(types.SimpleNamespace())
+        store.add_dynamic_items(self.button_class)
+        view, = make_views(timeout=None)
+        store.add_view(view, 2700)
+        # Nothing per message is retained once every interactive item is dynamic.
+        self.assertEqual((store._views, store._synced_message_views), ({}, {}))
+        view.stop()
+        self.assertEqual(list(store._dynamic_items.values()), [self.button_class])
+
+    async def test_startup_registration_binds_share_cleanup(self):
+        from discord_bot.features.social_preview import duplicate_patrol
+        bot = types.SimpleNamespace(add_dynamic_items=Mock())
+        duplicate_patrol.register_preview_delete_button(bot)
+        bot.add_dynamic_items.assert_called_once_with(self.button_class)
+        self.assertEqual(self.button_class.on_deleted,
+                         duplicate_patrol.social_duplicate_service.forget_previews)
