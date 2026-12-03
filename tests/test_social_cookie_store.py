@@ -169,6 +169,35 @@ class SocialCookieStoreTests(unittest.TestCase):
         self.assertEqual(len(store.response_cookies(Raw())), 2)
         self.assertEqual(store.response_cookies(Raw()), store.response_cookies(Multi()))
 
+    def test_header_with_response_cookies_applies_updates_in_memory_only(self):
+        snapshot = self.prepare()
+        before = snapshot.path.read_bytes()
+        header = store.header_with_response_cookies(snapshot, URL, ["xs=synthetic-followed; Path=/; Secure"])
+        self.assertIn("xs=synthetic-followed", header)
+        self.assertIn("c_user=synthetic-user", header)
+        self.assertNotIn("synthetic-initial", header)
+        self.assertEqual(snapshot.path.read_bytes(), before)
+        self.assertEqual(self.prepare().header, SEED)
+
+    def test_header_with_response_cookies_returns_original_on_empty_or_bad_input(self):
+        snapshot = self.prepare()
+        self.assertEqual(store.header_with_response_cookies(snapshot, URL, []), snapshot.header)
+        for bad in (["xs=假資料; Path=/"], ["xs=bad\r\nInjected: nope; Path=/"], ["not a cookie"]):
+            with self.subTest(bad=bad):
+                header = store.header_with_response_cookies(snapshot, URL, bad)
+                self.assertEqual(header, snapshot.header)
+                self.assertNotIn("Injected", header)
+
+    def test_header_with_response_cookies_works_without_persistence(self):
+        with patch.dict(os.environ, {"SOCIAL_PREVIEW_COOKIE_AUTO_SAVE": "0"}):
+            snapshot = self.prepare()
+            self.assertIsNone(snapshot.state)
+            header = store.header_with_response_cookies(snapshot, URL, ["xs=synthetic-followed; Path=/"])
+            self.assertIn("xs=synthetic-followed", header)
+            self.assertIn("c_user=synthetic-user", header)
+            self.assertEqual(store.header_with_response_cookies(snapshot, URL, []), SEED)
+        self.assertEqual(list(Path(self.directory.name).iterdir()), [])
+
     def test_disk_protection_and_round_trip_use_only_synthetic_credentials(self):
         snapshot = self.prepare()
         data = snapshot.path.read_bytes()

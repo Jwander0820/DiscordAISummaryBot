@@ -247,6 +247,30 @@ class PreviewFailureTests(unittest.IsolatedAsyncioTestCase):
         send.assert_not_awaited()
         cleanup.assert_not_awaited()
 
+    async def test_cookie_redirect_diagnostics_reach_botlog_summary(self):
+        url = "https://www.threads.com/@demo/post/Example_post_1"
+        failed = ThreadsPost(url=url, preview_error="cookie_fetch_failed",
+                             debug={"cookie_status": 302, "cookie_redirect": "error_page",
+                                    "anonymous_fallback": "no_content"})
+        with patch("discord_bot.features.social_preview.threads_cookie.fetch_with_cookie", return_value=failed), \
+                patch("discord_bot.features.social_preview.threads_fetch._try_requests",
+                      return_value=ThreadsPost(url=url)), \
+                patch("discord_bot.features.social_preview.threads_fetch._try_embed_fill"), \
+                patch("discord_bot.features.social_preview.threads_fetch._try_oembed_fill"), \
+                patch.dict("os.environ", {"THREADS_COOKIE": "sessionid=synthetic-test-only"}), \
+                patch("discord_bot.features.social_preview.sender.send_preview_as_author",
+                      new=AsyncMock(return_value=types.SimpleNamespace(id=100))) as send, \
+                patch.object(threads_preview, "cleanup_source_message", new_callable=AsyncMock), \
+                patch.object(failures, "forward_notify_to_channel", new_callable=AsyncMock) as notify:
+            message = source(url)
+            self.assertTrue(await threads_preview.handle_threads_in_message(message))
+
+        notify.assert_awaited_once()
+        self.assertTrue(notify.await_args.kwargs["error"].startswith("cookie_fetch_failed: "))
+        self.assertIn("cookie_status=302 cookie_redirect=error_page anonymous_fallback=no_content",
+                      notify.await_args.kwargs["record"]["summary"])
+        send.assert_not_awaited()
+
     async def test_failure_details_only_forward_safe_fixed_codes(self):
         url = "https://www.threads.com/share/Example_share_2"
         with patch.object(failures, "forward_notify_to_channel", new_callable=AsyncMock) as notify:

@@ -91,6 +91,7 @@ class PreviewResult:
 DIAGNOSTIC_KEYS = (
     "share_outcome", "share_statuses", "share_attempts", "share_retry_after", "share_rate_limit_wait",
     "requests_attempts", "requests_retry_after", "requests_rate_limit_wait",
+    "cookie_status", "cookie_redirect", "anonymous_fallback",
 )
 # 匿名頁面狀態只在這些分類下有意義；Cookie 類失敗另有自己的狀態來源。
 PAGE_STATUS_ERRORS = {"rate_limited", "no_content"}

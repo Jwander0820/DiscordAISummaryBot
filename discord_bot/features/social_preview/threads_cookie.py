@@ -6,13 +6,13 @@ import json
 import logging
 import re
 import time
-from urllib.parse import urlparse, urljoin
+from urllib.parse import parse_qs, urlparse, urljoin
 
-from .cookie_store import prepare_cookie, response_cookies, save_response_cookies
+from .cookie_store import header_with_response_cookies, prepare_cookie, response_cookies, save_response_cookies
 from .download import is_trusted_media_url
 from .threads_fetch import (
     DEFAULT_ACCEPT, DEFAULT_LANG, MAX_EMBED_HTML_BYTES, REQUEST_TIMEOUT,
-    THREADS_RE, THREADS_REDIRECT_STATUSES, UA_MOBILE, ThreadsPost,
+    THREADS_HOSTS, THREADS_RE, THREADS_REDIRECT_STATUSES, UA_MOBILE, ThreadsPost,
     _append_media_unique, _best_structured_image, _direct_video, _has_only_fallback_media, _parse_html,
     _post_code, _strip_tracking_query, _structured_page_error,
     _structured_media_spoiler, _structured_spoiler_spans,
@@ -21,6 +21,30 @@ from .threads_fetch import (
 logger = logging.getLogger("discord_digest_bot")
 MAX_COOKIE_BYTES = 16 * 1024
 MAX_COOKIE_PARSE_NODES = 100000
+LOGIN_LOCATION_RE = re.compile(r"/(?:login|accounts/login|challenge|checkpoint)(?:/|\?|$)", re.IGNORECASE)
+
+
+def _redirect_kind(request_url: str, location: str, code: str | None) -> str:
+    """Fixed category for a Cookie request redirect; the Location itself is never logged."""
+    if not location:
+        return "missing"
+    if LOGIN_LOCATION_RE.search(location):
+        return "login"
+    target = urlparse(urljoin(request_url, location))
+    if target.scheme != "https" or target.netloc.lower() not in THREADS_HOSTS:
+        return "external"
+    if "error" in {key.lower() for key in parse_qs(target.query)}:
+        return "error_page"
+    clean = _strip_tracking_query(target.geturl())
+    if THREADS_RE.fullmatch(clean):
+        return "same_post" if code and _post_code(clean) == code else "other_post"
+    return "other"
+
+
+def _follow_url(request_url: str, location: str) -> str:
+    """Same-post redirect target, pinned to the canonical Cookie host."""
+    target = urlparse(urljoin(request_url, location))
+    return "https://www.threads.com" + target.path + ("?" + target.query if target.query else "")
 
 
 def fetch_with_cookie(url: str, cookie: str) -> ThreadsPost:
@@ -302,45 +326,74 @@ def try_cookie_fallback(url: str, cookie: str, *, persist_cookies: bool = True) 
         if not snapshot.header:
             result.preview_error = "cookie_login_required"
             return result
+        code = _post_code(target_url)
+        # The mobile hl=en variant supplies server-rendered post data;
+        # the desktop response can be only an empty JavaScript shell.
+        request_url = target_url + "?hl=en"
+        header = snapshot.header
+        redirect_cookies: list[str] = []
         with requests.Session() as session:
             # Isolate this request from ambient .netrc credentials, proxies and
             # shared cookie jars; TLS verification remains enabled by default.
             session.trust_env = False
-            result.debug["cookie_attempts"] = 1
-            response = session.get(
-                # The mobile hl=en variant supplies server-rendered post data;
-                # the desktop response can be only an empty JavaScript shell.
-                target_url + "?hl=en", headers={"User-Agent": UA_MOBILE, "Accept": DEFAULT_ACCEPT,
-                                     "Accept-Language": DEFAULT_LANG, "Cookie": snapshot.header},
-                timeout=REQUEST_TIMEOUT, allow_redirects=False, stream=True,
-            )
-            status = response.status_code
-            if status in (401, 403):
-                result.preview_error = "cookie_login_required"
-                return result
-            if status == 429:
-                result.preview_error = "cookie_rate_limited"
-                return result
-            if status in THREADS_REDIRECT_STATUSES:
-                location = response.headers.get("Location", "")
-                if re.search(r"/(?:login|accounts/login|challenge|checkpoint)(?:/|\?|$)", location, re.I):
+            # At most one extra request: a redirect back to the same post.
+            for hop in range(2):
+                result.debug["cookie_attempts"] = hop + 1
+                session.cookies.clear()
+                response = session.get(
+                    request_url, headers={"User-Agent": UA_MOBILE, "Accept": DEFAULT_ACCEPT,
+                                          "Accept-Language": DEFAULT_LANG, "Cookie": header},
+                    timeout=REQUEST_TIMEOUT, allow_redirects=False, stream=True,
+                )
+                status = response.status_code
+                if status in (401, 403):
                     result.preview_error = "cookie_login_required"
-                return result
-            if status != 200:
-                return result
-            data = bytearray()
-            for chunk in response.iter_content(64 * 1024):
-                if len(data) + len(chunk) > MAX_EMBED_HTML_BYTES:
-                    result.debug["cookie_reason"] = "response_too_large"
                     return result
-                data.extend(chunk)
-            parsed = _parse_cookie_html(target_url, data.decode("utf-8", errors="replace"))
-            parsed.debug["cookie_attempts"] = 1
-            parsed.debug["cookie_response_bytes"] = len(data)
-            result = parsed
-            if not result.preview_error and (result.text or result.media):
-                raw_headers = getattr(getattr(response, "raw", None), "headers", None)
-                save_response_cookies(snapshot, response_cookies(raw_headers if raw_headers is not None else response.headers))
+                if status == 429:
+                    result.preview_error = "cookie_rate_limited"
+                    return result
+                if status in THREADS_REDIRECT_STATUSES:
+                    location = response.headers.get("Location", "")
+                    kind = result.debug["cookie_redirect"] = _redirect_kind(request_url, location, code)
+                    if kind == "login":
+                        result.preview_error = "cookie_login_required"
+                        return result
+                    if kind != "same_post" or hop:
+                        return result
+                    # Threads can bounce the request to the same post (locale or
+                    # session refresh). Follow once with its Set-Cookie applied in
+                    # memory; the target and public checks below still apply.
+                    raw_headers = getattr(getattr(response, "raw", None), "headers", None)
+                    redirect_cookies = response_cookies(raw_headers if raw_headers is not None else response.headers)
+                    request_url = _follow_url(request_url, location)
+                    header = header_with_response_cookies(snapshot, request_url, redirect_cookies)
+                    response.close()
+                    response = None
+                    if not header:
+                        return result
+                    continue
+                if status != 200:
+                    return result
+                data = bytearray()
+                for chunk in response.iter_content(64 * 1024):
+                    if len(data) + len(chunk) > MAX_EMBED_HTML_BYTES:
+                        result.debug["cookie_reason"] = "response_too_large"
+                        return result
+                    data.extend(chunk)
+                parsed = _parse_cookie_html(target_url, data.decode("utf-8", errors="replace"))
+                parsed.debug["cookie_attempts"] = hop + 1
+                parsed.debug["cookie_response_bytes"] = len(data)
+                if hop:
+                    parsed.debug["cookie_redirect"] = "same_post"
+                result = parsed
+                if not result.preview_error and (result.text or result.media):
+                    raw_headers = getattr(getattr(response, "raw", None), "headers", None)
+                    # The followed request already proved the redirect's updates work.
+                    save_response_cookies(snapshot, redirect_cookies + response_cookies(
+                        raw_headers if raw_headers is not None else response.headers))
+                    if hop:
+                        logger.info("Threads cookie request followed same-post redirect")
+                return result
             return result
     except Exception:
         # Even a timeout/parse exception may embed request headers or login HTML.
@@ -355,7 +408,9 @@ def try_cookie_fallback(url: str, cookie: str, *, persist_cookies: bool = True) 
             result.debug["cookie_status"] = status
         result.debug["cookie_result"] = result.preview_error or "success"
         if result.preview_error:
-            logger.warning("Threads cookie fallback stopped: %s; status=%s reason=%s bytes=%s json=%s matched=%s viewer=%s",
+            logger.warning("Threads cookie fallback stopped: %s; status=%s reason=%s bytes=%s json=%s matched=%s viewer=%s "
+                           "redirect=%s attempts=%s",
                            result.preview_error, status, result.debug.get("cookie_reason", result.preview_error),
                            result.debug.get("cookie_response_bytes", 0), result.debug.get("cookie_json_count", 0),
-                           result.debug.get("cookie_matched_nodes", 0), result.debug.get("cookie_viewer_hint", "unknown"))
+                           result.debug.get("cookie_matched_nodes", 0), result.debug.get("cookie_viewer_hint", "unknown"),
+                           result.debug.get("cookie_redirect", "none"), result.debug.get("cookie_attempts", 0))

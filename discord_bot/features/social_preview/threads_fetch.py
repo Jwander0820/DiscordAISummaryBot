@@ -65,6 +65,10 @@ THREADS_LOGIN_PATH_RE = re.compile(r"/(?:login|accounts/login|challenge|checkpoi
 # different UA does not help; a longer Retry-After means give up immediately.
 RATE_LIMIT_DEFAULT_WAIT = 10
 RATE_LIMIT_MAX_WAIT = 15
+# Cookie failures that say nothing definite about the post (an unexpected
+# redirect, a non-200 status, a page without the target). An anonymous fetch of
+# the resolved post URL gets one chance before the failure reply.
+COOKIE_ANONYMOUS_FALLBACK_ERRORS = {"cookie_fetch_failed", "cookie_no_content"}
 
 
 # =============== 資料結構 ===============
@@ -1362,20 +1366,29 @@ def _try_oembed_fill(post: ThreadsPost, *, allow_thumbnail: bool = True):
         pass
 
 # =============== 外部主函數 ===============
-def fetch_threads_post(url: str) -> ThreadsPost:
-    """Threads parser 對外主入口。"""
-    clean_url = _strip_tracking_query(url)
-    cookie = os.environ.get("THREADS_COOKIE", "").strip()
-    if cookie:
-        from .threads_cookie import fetch_with_cookie
-        return fetch_with_cookie(clean_url, cookie)
-    if THREADS_SHARE_RE.fullmatch(clean_url):
-        try:
-            clean_url = _resolve_threads_share_url(clean_url)
-        except ThreadsShareUnresolved as exc:
-            # No post URL means no post-bound page or Cookie request can follow.
-            return ThreadsPost(url=clean_url, preview_error="share_unresolved", debug=exc.diagnostics())
+def _anonymous_after_cookie_failure(post: ThreadsPost) -> ThreadsPost:
+    """Retry an already resolved post anonymously once after an inconclusive Cookie failure.
 
+    Login, verification, restriction, rate limits and private posts are definite
+    answers and stay as they are; so does any result without a post URL.
+    """
+    if (post.preview_error not in COOKIE_ANONYMOUS_FALLBACK_ERRORS
+            or post.debug.get("cookie_reason") == "private_post"
+            or not THREADS_RE.fullmatch(post.url or "")):
+        return post
+    anonymous = _fetch_anonymous_post(post.url)
+    cookie_debug = {key: value for key, value in post.debug.items() if key.startswith("cookie_")}
+    if not anonymous.preview_error and (anonymous.text or anonymous.media):
+        logger.info("Threads anonymous fallback succeeded after %s: redirect=%s",
+                    post.preview_error, post.debug.get("cookie_redirect", "none"))
+        anonymous.debug = {**cookie_debug, **anonymous.debug, "anonymous_fallback": "success"}
+        return anonymous
+    post.debug["anonymous_fallback"] = anonymous.preview_error or "no_content"
+    return post
+
+
+def _fetch_anonymous_post(clean_url: str) -> ThreadsPost:
+    """Anonymous fetch of a canonical post URL: page variants, then embed and oEmbed."""
     # 1) requests（多 UA、多網域變體）
     post = _try_requests(clean_url)
 
@@ -1393,6 +1406,22 @@ def fetch_threads_post(url: str) -> ThreadsPost:
         post.media = []
 
     return post
+
+
+def fetch_threads_post(url: str) -> ThreadsPost:
+    """Threads parser 對外主入口。"""
+    clean_url = _strip_tracking_query(url)
+    cookie = os.environ.get("THREADS_COOKIE", "").strip()
+    if cookie:
+        from .threads_cookie import fetch_with_cookie
+        return _anonymous_after_cookie_failure(fetch_with_cookie(clean_url, cookie))
+    if THREADS_SHARE_RE.fullmatch(clean_url):
+        try:
+            clean_url = _resolve_threads_share_url(clean_url)
+        except ThreadsShareUnresolved as exc:
+            # No post URL means no post-bound page or Cookie request can follow.
+            return ThreadsPost(url=clean_url, preview_error="share_unresolved", debug=exc.diagnostics())
+    return _fetch_anonymous_post(clean_url)
 
 
 # =============== CLI ===============

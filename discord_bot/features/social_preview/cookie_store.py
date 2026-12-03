@@ -209,6 +209,26 @@ def response_cookies(headers) -> list[str]:
     return [value] if isinstance(value, str) and value else []
 
 
+def header_with_response_cookies(snapshot: CookieSnapshot, url: str, headers: list[str]) -> str:
+    """Cookie header for one follow-up request to ``url``; nothing is persisted.
+
+    Applies a redirect's Set-Cookie updates in memory. On any problem the
+    original header is returned, so a follow-up never sends something new
+    that failed validation.
+    """
+    if not headers or not snapshot.header:
+        return snapshot.header
+    try:
+        now = time.time()
+        state = snapshot.state
+        if state is None:
+            digest = hashlib.sha256(snapshot.header.encode("ascii")).hexdigest()
+            state = _seed_state(snapshot.platform, snapshot.header, digest)
+        return _header(_merge(state, snapshot.url, headers, now), url, now)
+    except Exception:
+        return snapshot.header
+
+
 def _merge(state: dict, url: str, headers: list[str], now: float) -> dict:
     host = HOSTS[state["platform"]]
     path = urlparse(url).path or "/"

@@ -59,9 +59,25 @@ Cookie 是登入憑證，三平台分別設定。以下流程中的「重啟」�
 
 ## Threads Cookie 優先抓取
 
-已設定 `THREADS_COOKIE` 時，短連結解析與貼文頁從第一個請求就使用 Cookie，優先載入對應環境初始值的保存檔。短連結逐跳檢查，只向 `https://www.threads.com` 發送 Cookie；拒絕 HTTP、外部主機與非貼文／分享路徑，不自動跟隨轉址。貼文沿用目標綁定與公開內容檢查，不另打匿名頁、embed 或 oEmbed。Cookie 不送到圖片／影片 CDN、Facebook 或 Instagram。登入 HTML 不寫入 `_threads_debug`。
+已設定 `THREADS_COOKIE` 時，短連結解析與貼文頁從第一個請求就使用 Cookie，優先載入對應環境初始值的保存檔。短連結逐跳檢查，只向 `https://www.threads.com` 發送 Cookie；拒絕 HTTP、外部主機與非貼文／分享路徑，不自動跟隨轉址。貼文沿用目標綁定與公開內容檢查，Cookie 之前不另打匿名頁、embed 或 oEmbed。Cookie 不送到圖片／影片 CDN、Facebook 或 Instagram。登入 HTML 不寫入 `_threads_debug`。
 
-設定 Cookie 後不會先嘗試匿名抓取；上方匿名貼文頁重試規則僅在未設定 Cookie 時適用。Cookie 短連結 429 依原等待規則最多重試一次，其他失敗直接回報；Cookie 貼文頁仍只請求一次。Cookie 更新僅在成功驗證的貼文回應保存，短連結的轉址回應不保存。Cookie 過期、429 或內容限制仍可能失敗，不自動降級匿名或重新登入。
+設定 Cookie 後不會在 Cookie 之前先嘗試匿名抓取；上方匿名貼文頁重試規則僅在未設定 Cookie 時，以及下方的匿名備援適用。Cookie 短連結 429 依原等待規則最多重試一次；Cookie 貼文頁最多請求一次，另可依下方規則跟隨一次同貼文轉址。Cookie 更新僅在成功驗證的貼文回應保存，短連結的轉址回應不保存。Cookie 過期、429 或內容限制仍可能失敗，不會自動重新登入。
+
+Cookie 貼文頁請求不自動轉址，收到 3xx 時依 `Location` 歸類為固定類別，記入診斷欄位 `cookie_redirect` 與 WARNING log 的 `redirect=<類別> attempts=<次數>`，不記錄網址：
+
+- `login`：登入頁，分類為 `cookie_login_required`。
+- `external`：外部主機。
+- `error_page`：網址 query 帶 `error` 的錯誤頁。
+- `same_post`：同一則貼文代碼。
+- `other_post`：其他貼文。
+- `other`：其他無法歸類的位置。
+- `missing`：沒有 `Location`。
+
+第一次請求遇到 `same_post` 時，只跟隨一次，改請求 `https://www.threads.com` 加上同一貼文路徑（保留 query），並以該轉址回應的 `Set-Cookie` 在記憶體中更新 Cookie 標頭。跟隨後的頁面仍走目標綁定與公開內容檢查。轉址回應的 `Set-Cookie` 只在跟隨後的請求成功時，才與最終回應的更新一併寫入保存檔；再次轉址即停止，分類為 `cookie_fetch_failed`。跟隨後成功會記 INFO `Threads cookie request followed same-post redirect`。
+
+Cookie 路徑以 `cookie_fetch_failed` 或 `cookie_no_content` 結束（原因為 `private_post` 除外），且已解析出貼文網址時，會對該貼文網址不帶 Cookie 執行一次匿名流程（貼文頁輪替、官方 embed 與 oEmbed，規則含 429 等待與上方相同）。匿名成功就取代 Cookie 失敗，記 INFO `Threads anonymous fallback succeeded after <錯誤>: redirect=<類別>`；匿名也失敗則維持 Cookie 的錯誤，並在診斷欄位 `anonymous_fallback` 記 `no_content` 或匿名錯誤碼。`cookie_login_required`、`cookie_restricted_content`、`cookie_rate_limited`、`cookie_config_invalid`、私人貼文，以及未解析出貼文網址的 `share_unresolved` 都不備援。
+
+Threads 的 botlog 摘要在有值時一併帶出 `cookie_status`、`cookie_redirect` 與 `anonymous_fallback`。
 
 Cookie 短連結診斷的 `share_statuses` 逐次列出 HTTP 請求結果（包含 share→share 轉址），`share_attempts` 為該清單長度；匿名路徑仍按整條轉址鏈的一次嘗試計數。貼文解析保留既有目標綁定與私人標記檢查，不代表網站每次都提供明確的公開狀態欄位。
 

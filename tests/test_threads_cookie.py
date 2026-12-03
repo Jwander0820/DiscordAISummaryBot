@@ -458,6 +458,179 @@ class ThreadsCookieTests(unittest.TestCase):
                 self.assertIsNotNone(try_cookie_fallback(url, COOKIE).preview_error)
         self.requests.Session.assert_not_called()
 
+    # Redirect handling and anonymous fallback.
+    ROTATE = {"Set-Cookie": "sessionid=rotated-test; Path=/; Secure"}
+
+    def test_redirect_kind_table(self):
+        from discord_bot.features.social_preview.threads_cookie import _redirect_kind
+        request = URL + "?hl=en"
+        cases = (
+            ("", "missing"),
+            ("/login", "login"),
+            ("/accounts/login/?next=/", "login"),
+            ("https://www.threads.com/challenge/", "login"),
+            ("https://example.com/login", "login"),
+            ("https://example.com/x", "external"),
+            ("http://www.threads.com/@demo/post/Cookie001", "external"),
+            ("/@demo/post/Cookie001?error=invalid_post", "error_page"),
+            ("/@demo/post/Cookie001", "same_post"),
+            ("https://www.threads.com/@demo/post/Cookie001", "same_post"),
+            ("/@demo/post/Other002", "other_post"),
+            ("/@demo", "other"),
+        )
+        for location, expected in cases:
+            with self.subTest(location=location):
+                self.assertEqual(_redirect_kind(request, location, "Cookie001"), expected)
+
+    def test_same_post_redirect_is_followed_once_with_rotated_cookie(self):
+        self.session.get.side_effect = [
+            response("", 302, Location=URL, **self.ROTATE), response(page({"data": target()}))]
+        with patch.object(tf, "_try_requests") as anonymous:
+            post = tf.fetch_threads_post(URL)
+        self.assertEqual(post.text, "目標正文")
+        self.assertIsNone(post.preview_error)
+        self.assertEqual(self.session.get.call_count, 2)
+        first, second = self.session.get.call_args_list
+        self.assertEqual(first.args, (URL + "?hl=en",))
+        self.assertEqual(second.args, (URL,))
+        cookie = second.kwargs["headers"]["Cookie"]
+        self.assertIn("sessionid=rotated-test", cookie)
+        self.assertIn("csrftoken=fake-test-token", cookie)
+        self.assertNotIn("synthetic-test-only", cookie)
+        self.assertEqual(post.debug["cookie_attempts"], 2)
+        self.assertEqual(post.debug["cookie_redirect"], "same_post")
+        anonymous.assert_not_called()
+
+    def test_followed_success_persists_rotated_cookie(self):
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {
+            "SOCIAL_PREVIEW_COOKIE_AUTO_SAVE": "1", "SOCIAL_PREVIEW_COOKIE_STORE_DIR": directory
+        }):
+            self.session.get.side_effect = [
+                response("", 302, Location=URL, **self.ROTATE), response(page({"data": target()}))]
+            self.assertEqual(self.fetch().text, "目標正文")
+            self.session.get.reset_mock(side_effect=True)
+            self.session.get.return_value = response(page({"data": target()}))
+            self.fetch()
+            cookie = self.session.get.call_args.kwargs["headers"]["Cookie"]
+            self.assertIn("sessionid=rotated-test", cookie)
+            self.assertNotIn("synthetic-test-only", cookie)
+
+    def test_followed_failure_persists_nothing(self):
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {
+            "SOCIAL_PREVIEW_COOKIE_AUTO_SAVE": "1", "SOCIAL_PREVIEW_COOKIE_STORE_DIR": directory
+        }):
+            self.session.get.side_effect = [
+                response("", 302, Location=URL, **self.ROTATE), response("", 404)]
+            self.assertEqual(self.fetch().preview_error, "cookie_fetch_failed")
+            self.session.get.reset_mock(side_effect=True)
+            self.session.get.return_value = response(page({"data": target()}))
+            self.fetch()
+            cookie = self.session.get.call_args.kwargs["headers"]["Cookie"]
+            self.assertIn("sessionid=synthetic-test-only", cookie)
+            self.assertNotIn("rotated-test", cookie)
+
+    def test_second_redirect_after_follow_stops_without_third_request(self):
+        self.session.get.side_effect = [
+            response("", 302, Location=URL), response("", 302, Location=URL), response(page({"data": target()}))]
+        post = self.fetch()
+        self.assertEqual(post.preview_error, "cookie_fetch_failed")
+        self.assertEqual(self.session.get.call_count, 2)
+        self.assertEqual(post.debug["cookie_redirect"], "same_post")
+        self.assertEqual(post.debug["cookie_attempts"], 2)
+
+    def test_unfollowed_redirects_fall_back_to_anonymous_once(self):
+        cases = (("/@demo/post/Cookie001?error=invalid_post", "error_page"),
+                 ("/@demo/post/Other002", "other_post"),
+                 ("https://example.com/x", "external"),
+                 ("/@demo", "other"))
+        for location, kind in cases:
+            with self.subTest(kind=kind):
+                self.session.get.reset_mock()
+                self.session.get.return_value = response("", 302, Location=location)
+                anonymous = tf.ThreadsPost(url=URL, text="匿名正文")
+                with patch.object(tf, "_try_requests", return_value=anonymous) as fallback:
+                    post = tf.fetch_threads_post(URL)
+                self.assertEqual(self.session.get.call_count, 1)
+                fallback.assert_called_once_with(URL)
+                self.assertEqual(post.text, "匿名正文")
+                self.assertIsNone(post.preview_error)
+                self.assertEqual(post.debug["cookie_redirect"], kind)
+                self.assertEqual(post.debug["cookie_status"], 302)
+                self.assertEqual(post.debug["anonymous_fallback"], "success")
+                self.assertNotIn(location, repr(post.debug))
+
+    def test_anonymous_fallback_success_logs_without_location(self):
+        self.session.get.return_value = response("", 302, Location="/@demo/post/Other002")
+        with self.assertLogs("discord_digest_bot", level="INFO") as logs:
+            self.fetch(tf.ThreadsPost(url=URL, text="匿名正文"))
+        text = "\n".join(logs.output)
+        self.assertIn("Threads anonymous fallback succeeded after cookie_fetch_failed: redirect=other_post", text)
+        self.assertNotIn("Other002", text)
+
+    def test_anonymous_fallback_failure_keeps_cookie_error(self):
+        self.session.get.return_value = response("", 503)
+        post = self.fetch(tf.ThreadsPost(url=URL, preview_error="invalid_post"))
+        self.assertEqual(post.preview_error, "cookie_fetch_failed")
+        self.assertEqual(post.debug["anonymous_fallback"], "invalid_post")
+        post = self.fetch()
+        self.assertEqual(post.preview_error, "cookie_fetch_failed")
+        self.assertEqual(post.debug["anonymous_fallback"], "no_content")
+        self.session.get.return_value = response(page({"data": target(code="Other001")}))
+        post = self.fetch()
+        self.assertEqual(post.preview_error, "cookie_no_content")
+        self.assertEqual(post.debug["anonymous_fallback"], "no_content")
+
+    def test_definite_cookie_answers_skip_anonymous_fallback(self):
+        def private():
+            self.session.get.return_value = response(page(target(user={"username": "demo", "is_private": True})))
+
+        def share():
+            self.session.get.return_value = response("", 302, Location="/login")
+
+        scenarios = [
+            ("login_redirect", lambda: setattr(self.session.get, "return_value", response("", 302, Location="/login")), {}, URL, "cookie_login_required"),
+            ("401", lambda: setattr(self.session.get, "return_value", response("", 401)), {}, URL, "cookie_login_required"),
+            ("403", lambda: setattr(self.session.get, "return_value", response("", 403)), {}, URL, "cookie_login_required"),
+            ("429", lambda: setattr(self.session.get, "return_value", response("", 429)), {}, URL, "cookie_rate_limited"),
+            ("private", private, {}, URL, "cookie_no_content"),
+            ("restricted", lambda: setattr(self.session.get, "return_value", response(AUDIENCE_HTML)), {}, URL, "cookie_restricted_content"),
+            ("invalid_config", lambda: None, {"THREADS_COOKIE": "sessionid=假資料"}, URL, "cookie_config_invalid"),
+            ("share", share, {}, "https://www.threads.com/share/example", "share_unresolved"),
+        ]
+        for name, arrange, env, url, expected in scenarios:
+            with self.subTest(name=name), patch.dict(os.environ, env):
+                self.session.get.reset_mock()
+                arrange()
+                anonymous = tf.ThreadsPost(url=url, text="匿名正文")
+                with patch.object(tf, "_try_requests", return_value=anonymous) as fallback:
+                    post = tf.fetch_threads_post(url)
+                self.assertEqual(post.preview_error, expected)
+                fallback.assert_not_called()
+                self.assertNotIn("anonymous_fallback", post.debug)
+
+    def test_anonymous_fallback_requests_never_carry_cookie(self):
+        self.session.get.return_value = response("", 302, Location="/@demo/post/Other002")
+        self.requests.get.return_value = SimpleNamespace(status_code=404, url=URL, text="", headers={})
+        with patch.object(tf.time, "sleep"):
+            post = tf.fetch_threads_post(URL)
+        self.assertEqual(post.preview_error, "cookie_fetch_failed")
+        self.assertGreaterEqual(self.requests.get.call_count, 1)
+        for call in self.requests.get.call_args_list:
+            self.assertNotIn("Cookie", call.kwargs.get("headers", {}))
+            self.assertNotIn(COOKIE, repr(call))
+
+    def test_failure_warning_has_redirect_kind_and_attempts_but_no_secrets(self):
+        location = "/@demo/post/Cookie001?error=location-secret"
+        self.session.get.return_value = response("", 302, Location=location)
+        with self.assertLogs("discord_digest_bot", level="WARNING") as logs:
+            self.fetch()
+        text = "\n".join(logs.output)
+        self.assertIn("redirect=error_page attempts=1", text)
+        self.assertNotIn("location-secret", text)
+        self.assertNotIn(COOKIE, text)
+        self.assertNotIn("synthetic-test-only", text)
+
+
 
 if __name__ == "__main__":
     unittest.main()
