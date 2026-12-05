@@ -55,7 +55,7 @@ class ThreadsPreviewTests(unittest.IsolatedAsyncioTestCase):
                                  ("cookie_no_content", "仍無法取得")):
             with self.subTest(reason=reason):
                 notify.reset_mock()
-                url = "https://www.threads.com/@demo/post/Cookie001"
+                url = "https://www.threads.com/@demo/post/C7pvT4Tk0gF"
                 fetch.return_value = ThreadsPost(url=url, preview_error=reason, text="private-body-marker",
                                                 debug={"cookie": "private-cookie-marker", "html": "private-html-marker"})
                 message = types.SimpleNamespace(author=types.SimpleNamespace(bot=False, nick="demo", global_name="demo"),
@@ -83,7 +83,7 @@ class ThreadsPreviewTests(unittest.IsolatedAsyncioTestCase):
     @patch("discord_bot.features.social_preview.sender.send_preview_as_author", new_callable=AsyncMock)
     @patch("discord_bot.features.social_preview.threads_preview.asyncio.to_thread")
     async def test_restriction_diagnostic_reaches_configured_botlog_in_another_guild(self, fetch, send, cleanup):
-        url = "https://www.threads.com/@demo/post/Restricted001"
+        url = "https://www.threads.com/@demo/post/C7pvT4Tk0gF"
         fetch.return_value = ThreadsPost(url=url, preview_error="cookie_restricted_content")
         send.return_value = types.SimpleNamespace(id=123)
         botlog = types.SimpleNamespace(send=AsyncMock())
@@ -120,7 +120,7 @@ class ThreadsPreviewTests(unittest.IsolatedAsyncioTestCase):
     @patch("discord_bot.features.social_preview.sender.send_preview_as_author", new_callable=AsyncMock)
     @patch("discord_bot.features.social_preview.threads_preview.asyncio.to_thread")
     async def test_unconfigured_or_failed_botlog_does_not_break_public_preview(self, fetch, send, cleanup):
-        url = "https://www.threads.com/@demo/post/Restricted001"
+        url = "https://www.threads.com/@demo/post/C7pvT4Tk0gF"
         fetch.return_value = ThreadsPost(url=url, preview_error="cookie_restricted_content")
         send.return_value = types.SimpleNamespace(id=123)
         botlog = types.SimpleNamespace(send=AsyncMock(side_effect=RuntimeError("notify-send-failed")))
@@ -151,7 +151,7 @@ class ThreadsPreviewTests(unittest.IsolatedAsyncioTestCase):
     @patch("discord_bot.features.social_preview.sender.send_preview_as_author", new_callable=AsyncMock)
     @patch("discord_bot.features.social_preview.threads_preview.asyncio.to_thread")
     async def test_success_is_quiet_and_invalid_post_reports_failure(self, fetch, send, cleanup, notify):
-        url = "https://www.threads.com/@demo/post/Example001"
+        url = "https://www.threads.com/@demo/post/C7pvT4Tk0gF"
         send.return_value = types.SimpleNamespace(id=123)
         message = types.SimpleNamespace(
             author=types.SimpleNamespace(bot=False, nick="demo", global_name="demo"),
@@ -189,7 +189,7 @@ class ThreadsPreviewTests(unittest.IsolatedAsyncioTestCase):
     @patch("discord_bot.features.social_preview.threads_preview.asyncio.to_thread")
     async def test_video_post_keeps_multiple_videos_without_downloading_them(self, fetch, download):
         first = "https://scontent.cdninstagram.com/first.mp4?oh=signed&oe=expiry"
-        fetch.return_value = ThreadsPost(url="https://www.threads.com/@demo/post/Video001", media=[
+        fetch.return_value = ThreadsPost(url="https://www.threads.com/@demo/post/C7pvT4Tk0gF", media=[
             ThreadsMedia("video", first),
             ThreadsMedia("video", "https://scontent.cdninstagram.com/second.mp4"),
         ])
@@ -203,7 +203,7 @@ class ThreadsPreviewTests(unittest.IsolatedAsyncioTestCase):
 
     def test_long_signed_video_url_is_not_put_in_a_512_character_button(self):
         video = "https://scontent.cdninstagram.com/first.mp4?signature=" + "a" * 900
-        view = make_view(original_url="https://www.threads.com/@demo/post/Video001", video_url=video)
+        view = make_view(original_url="https://www.threads.com/@demo/post/C7pvT4Tk0gF", video_url=video)
         self.assertFalse(any(getattr(item, "label", None) == "影片直連" for item in view.children))
 
     @patch("discord_bot.features.social_preview.threads_preview.cleanup_source_message", new_callable=AsyncMock)
@@ -211,7 +211,7 @@ class ThreadsPreviewTests(unittest.IsolatedAsyncioTestCase):
     @patch("discord_bot.features.social_preview.threads_preview._download_bytes", new_callable=AsyncMock)
     @patch("discord_bot.features.social_preview.threads_preview.asyncio.to_thread")
     async def test_spoiler_video_uses_native_mask_without_downloads_or_naked_links(self, fetch, download, send, cleanup):
-        url = "https://www.threads.com/@demo/post/Video001"
+        url = "https://www.threads.com/@demo/post/C7pvT4Tk0gF"
         video = "https://scontent.cdninstagram.com/first.mp4?signature=" + "a" * 900
         fetch.return_value = ThreadsPost(url=url, text="劇透文字", media=[ThreadsMedia("video", video)])
         send.return_value = types.SimpleNamespace(id=123)
@@ -236,7 +236,7 @@ class ThreadsPreviewTests(unittest.IsolatedAsyncioTestCase):
     @patch("discord_bot.features.social_preview.sender.send_preview_as_author", new_callable=AsyncMock)
     @patch("discord_bot.features.social_preview.threads_preview.asyncio.to_thread")
     async def test_commentary_and_signed_video_fit_same_v2_message(self, fetch, send, cleanup):
-        url = "https://www.threads.com/@demo/post/Video001"
+        url = "https://www.threads.com/@demo/post/C7pvT4Tk0gF"
         video = "https://scontent.cdninstagram.com/first.mp4?signature=" + "a" * 900
         fetch.return_value = ThreadsPost(url=url, text="貼文", media=[ThreadsMedia("video", video)])
         for spoiler in (False, True):
@@ -257,7 +257,7 @@ class ThreadsPreviewTests(unittest.IsolatedAsyncioTestCase):
     @patch("discord_bot.features.social_preview.threads_preview.asyncio.to_thread")
     async def test_oversized_signed_url_is_not_truncated_or_uploaded(self, fetch, download):
         video = "https://scontent.cdninstagram.com/first.mp4?signature=" + "a" * 2100
-        fetch.return_value = ThreadsPost(url="https://www.threads.com/@demo/post/Video001", media=[ThreadsMedia("video", video)])
+        fetch.return_value = ThreadsPost(url="https://www.threads.com/@demo/post/C7pvT4Tk0gF", media=[ThreadsMedia("video", video)])
         preview = await build_threads_preview(fetch.return_value.url)
         self.assertEqual(preview.video_url, video)
         self.assertEqual(preview.media_urls, [video])
@@ -273,7 +273,7 @@ class ThreadsPreviewTests(unittest.IsolatedAsyncioTestCase):
 
     @patch("discord_bot.features.social_preview.threads_preview.asyncio.to_thread")
     async def test_build_threads_preview_replaces_invalid_post_meta_with_failure_message(self, mock_to_thread):
-        url = "https://www.threads.com/@demo/post/abc"
+        url = "https://www.threads.com/@demo/post/C7pvT4Tk0gF"
         mock_to_thread.return_value = ThreadsPost(
             url="https://www.threads.com/?error=invalid_post",
             preview_error="invalid_post",
@@ -288,7 +288,7 @@ class ThreadsPreviewTests(unittest.IsolatedAsyncioTestCase):
 
     @patch("discord_bot.features.social_preview.threads_preview.asyncio.to_thread")
     async def test_rate_limited_page_reports_status_and_attempts(self, mock_to_thread):
-        url = "https://www.threads.com/@demo/post/abc"
+        url = "https://www.threads.com/@demo/post/C7pvT4Tk0gF"
         mock_to_thread.return_value = ThreadsPost(
             url=url, preview_error="rate_limited",
             debug={"requests_last_status": 429, "requests_attempts": 2, "requests_last_url": url,
@@ -304,7 +304,7 @@ class ThreadsPreviewTests(unittest.IsolatedAsyncioTestCase):
 
     @patch("discord_bot.features.social_preview.threads_preview.asyncio.to_thread")
     async def test_cookie_failure_does_not_borrow_anonymous_page_status(self, mock_to_thread):
-        url = "https://www.threads.com/@demo/post/abc"
+        url = "https://www.threads.com/@demo/post/C7pvT4Tk0gF"
         mock_to_thread.return_value = ThreadsPost(
             url=url, preview_error="cookie_login_required", debug={"requests_last_status": 200},
         )
@@ -327,7 +327,7 @@ class ThreadsPreviewTests(unittest.IsolatedAsyncioTestCase):
             active -= 1
             return ThreadsPost(url=url, preview_error="invalid_post")
 
-        urls = [f"https://www.threads.com/@demo/post/abc{index}" for index in range(3)]
+        urls = [f"https://www.threads.com/@demo/post/C7pvT4Tk0g{'FGH'[index]}" for index in range(3)]
         with patch("discord_bot.features.social_preview.threads_preview.asyncio.to_thread", new=slow_fetch):
             previews = await asyncio.gather(*(build_threads_preview(url) for url in urls))
 
@@ -343,7 +343,7 @@ class ThreadsPreviewTests(unittest.IsolatedAsyncioTestCase):
         mock_send_preview_as_author,
         mock_cleanup_source_message,
     ):
-        url = "https://www.threads.com/@demo/post/abc"
+        url = "https://www.threads.com/@demo/post/C7pvT4Tk0gF"
         mock_to_thread.return_value = ThreadsPost(
             url="https://www.threads.com/?error=invalid_post",
             preview_error="invalid_post",
@@ -433,13 +433,13 @@ class ThreadsPreviewTests(unittest.IsolatedAsyncioTestCase):
     async def test_build_threads_preview_uses_clean_video_button_instead_of_raw_url(self, mock_to_thread):
         video_url = "https://video.xx.fbcdn.net/media/video.mp4?token=abc"
         mock_to_thread.return_value = ThreadsPost(
-            url="https://www.threads.com/@demo/post/abc",
+            url="https://www.threads.com/@demo/post/C7pvT4Tk0gF",
             author_username="demo",
             text="影片貼文",
             media=[ThreadsMedia("video", video_url)],
         )
 
-        preview = await build_threads_preview("https://www.threads.com/@demo/post/abc")
+        preview = await build_threads_preview("https://www.threads.com/@demo/post/C7pvT4Tk0gF")
 
         self.assertEqual(preview.video_url, video_url)
         self.assertEqual(preview.media_urls, [video_url])
@@ -447,7 +447,7 @@ class ThreadsPreviewTests(unittest.IsolatedAsyncioTestCase):
 
     def test_delete_preview_view_adds_video_link_button(self):
         view = make_view(
-            original_url="https://www.threads.com/@demo/post/abc",
+            original_url="https://www.threads.com/@demo/post/C7pvT4Tk0gF",
             video_url="https://video.xx.fbcdn.net/media/video.mp4?token=abc",
         )
 
@@ -455,7 +455,7 @@ class ThreadsPreviewTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("原連結", labels)
         self.assertIn("影片直連", labels)
         original_link = next(item for item in view.walk_children() if getattr(item, "label", None) == "原連結")
-        self.assertEqual(original_link.url, "https://www.threads.com/@demo/post/abc")
+        self.assertEqual(original_link.url, "https://www.threads.com/@demo/post/C7pvT4Tk0gF")
 
     @patch("discord_bot.features.social_preview.threads_preview.cleanup_source_message", new_callable=AsyncMock)
     @patch("discord_bot.features.social_preview.sender.send_preview_as_author", new_callable=AsyncMock)
@@ -466,7 +466,7 @@ class ThreadsPreviewTests(unittest.IsolatedAsyncioTestCase):
         mock_send_preview_as_author,
         mock_cleanup_source_message,
     ):
-        url = "https://www.threads.com/@demo/post/abc"
+        url = "https://www.threads.com/@demo/post/C7pvT4Tk0gF"
         video_url = "https://video.xx.fbcdn.net/media/video.mp4?token=abc"
         mock_build_threads_preview.return_value = PreviewResult(
             embed=discord.Embed(title="Threads @demo"),
@@ -499,7 +499,7 @@ class ThreadsPreviewTests(unittest.IsolatedAsyncioTestCase):
         mock_send_preview_as_author,
         mock_cleanup_source_message,
     ):
-        url = "https://www.threads.com/@demo/post/abc"
+        url = "https://www.threads.com/@demo/post/C7pvT4Tk0gF"
         mock_build_threads_preview.return_value = PreviewResult(
             embed=discord.Embed(title="Threads @demo"),
             files=[],

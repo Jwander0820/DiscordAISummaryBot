@@ -16,7 +16,7 @@ from discord_bot.features.social_preview.threads_fetch import ThreadsMedia, Thre
 load_tests = isolated_discord_suite(__name__)
 
 CASES = (
-    ("Threads", "threads", threads_preview, threads_preview.PreviewResult, "https://www.threads.com/@demo/post/Example001"),
+    ("Threads", "threads", threads_preview, threads_preview.PreviewResult, "https://www.threads.com/@demo/post/C7pvT4Tk0gF"),
     ("Facebook", "facebook", facebook_preview, facebook_preview.FacebookPreview, "https://www.facebook.com/demo/posts/123"),
     ("Instagram", "instagram", instagram_preview, instagram_preview.InstagramPreview, "https://www.instagram.com/p/Example001"),
 )
@@ -191,9 +191,9 @@ class PreviewFailureTests(unittest.IsolatedAsyncioTestCase):
                 self.assertIn("來源頻道: `general（20）`", channel.send.await_args.args[0])
                 self.assertEqual(channel.send.await_args.kwargs["allowed_mentions"].to_dict()["parse"], [])
 
-    async def test_unresolved_threads_share_link_reports_statuses_instead_of_prepare_failed(self):
+    async def _run_unresolved_share(self, outcome, statuses):
         url = "https://www.threads.com/share/Example_share_1"
-        unresolved = ThreadsShareUnresolved("share_page", [200, 200])
+        unresolved = ThreadsShareUnresolved(outcome, statuses)
         with patch.dict(os.environ, {"THREADS_COOKIE": ""}), patch("discord_bot.features.social_preview.threads_fetch._resolve_threads_share_url",
                    side_effect=unresolved), \
                 patch("discord_bot.features.social_preview.threads_fetch._try_requests") as fetch_page, \
@@ -204,24 +204,98 @@ class PreviewFailureTests(unittest.IsolatedAsyncioTestCase):
                 self.assertLogs("discord_digest_bot", level="WARNING") as logs:
             message = source(url)
             self.assertTrue(await threads_preview.handle_threads_in_message(message))
-
         fetch_page.assert_not_called()
         notify.assert_awaited_once()
+        message.reply.assert_awaited_once()
+        send.assert_not_awaited()
+        cleanup.assert_not_awaited()
+        return url, message, notify, logs
+
+    async def test_unresolved_threads_share_page_is_reported_as_invalid_link(self):
+        url, message, notify, logs = await self._run_unresolved_share("share_page", [200, 200])
+        error = notify.await_args.kwargs["error"]
+        self.assertTrue(error.startswith("invalid_link: "), error)
+        self.assertNotIn("prepare_failed", error)
+        record = notify.await_args.kwargs["record"]
+        self.assertTrue(record["summary"].startswith("http_status=200 "), record["summary"])
+        self.assertIn("link_check=share_page fetch_error=share_unresolved share_outcome=share_page "
+                      "share_statuses=200-200 share_attempts=2", record["summary"])
+        self.assertEqual(record["question"], url)
+        self.assertIn("reason=invalid_link", " ".join(logs.output))
+        reply = message.reply.await_args.args[0]
+        self.assertTrue(reply.startswith("||") and reply.endswith("||"), reply)
+        self.assertIn(reply[2:-2], failures.INVALID_LINK_MESSAGES["Threads"])
+
+    async def test_unresolved_threads_share_rate_limited_stays_share_unresolved(self):
+        url, message, notify, logs = await self._run_unresolved_share("rate_limited", [429, 429])
         error = notify.await_args.kwargs["error"]
         self.assertTrue(error.startswith("share_unresolved: "), error)
         self.assertNotIn("prepare_failed", error)
-        record = notify.await_args.kwargs["record"]
-        self.assertEqual(record["summary"],
-                         "http_status=200 share_outcome=share_page share_statuses=200-200 share_attempts=2")
-        self.assertEqual(record["question"], url)
-        self.assertIn("reason=share_unresolved http_status=200 share_outcome=share_page", " ".join(logs.output))
-        message.reply.assert_awaited_once()
+        summary = notify.await_args.kwargs["record"]["summary"]
+        self.assertTrue(summary.startswith("http_status=429 "), summary)
+        self.assertIn("share_outcome=rate_limited", summary)
+        self.assertNotIn("link_check", summary)
+        self.assertEqual(notify.await_args.kwargs["record"]["question"], url)
         self.assertEqual(message.reply.await_args.args[0], "||Threads預覽失敗 爛meta||")
+
+    async def test_mistyped_post_code_failure_replies_invalid_link_and_keeps_source(self):
+        url = "https://www.threads.com/@demo/post/C7pvT4Tk0gFx"
+        failed = ThreadsPost(url=url, preview_error="cookie_fetch_failed",
+                             debug={"cookie_status": 302, "cookie_redirect": "error_page"})
+        with patch("discord_bot.features.social_preview.threads_cookie.fetch_with_cookie", return_value=failed), \
+                patch("discord_bot.features.social_preview.threads_fetch._try_requests",
+                      return_value=ThreadsPost(url=url)), \
+                patch("discord_bot.features.social_preview.threads_fetch._try_embed_fill"), \
+                patch("discord_bot.features.social_preview.threads_fetch._try_oembed_fill"), \
+                patch.dict("os.environ", {"THREADS_COOKIE": "sessionid=synthetic-test-only"}), \
+                patch("discord_bot.features.social_preview.sender.send_preview_as_author",
+                      new=AsyncMock(return_value=types.SimpleNamespace(id=100))) as send, \
+                patch.object(threads_preview, "cleanup_source_message", new_callable=AsyncMock) as cleanup, \
+                patch.object(failures.random, "choice", side_effect=lambda seq: seq[1]) as choice, \
+                patch.object(failures, "forward_notify_to_channel", new_callable=AsyncMock) as notify:
+            message = source(url)
+            self.assertTrue(await threads_preview.handle_threads_in_message(message))
+
+        choice.assert_called_once_with(failures.INVALID_LINK_MESSAGES["Threads"])
+        self.assertEqual(len(failures.INVALID_LINK_MESSAGES["Threads"]), 3)
+        self.assertEqual(message.reply.await_args.args[0], f"||{failures.INVALID_LINK_MESSAGES['Threads'][1]}||")
+        notify.assert_awaited_once()
+        self.assertTrue(notify.await_args.kwargs["error"].startswith("invalid_link: "))
+        summary = notify.await_args.kwargs["record"]["summary"]
+        self.assertIn("link_check=code_length code_length=12 fetch_error=cookie_fetch_failed", summary)
+        self.assertLess(summary.index("fetch_error=cookie_fetch_failed"), summary.index("cookie_status=302"))
+        self.assertIn("cookie_status=302 cookie_redirect=error_page", summary)
         send.assert_not_awaited()
         cleanup.assert_not_awaited()
 
+    async def test_mistyped_post_code_with_successful_fetch_renders_normal_preview(self):
+        url = "https://www.threads.com/@demo/post/C7pvT4Tk0gFx"
+        post = ThreadsPost(url=url, text="正常正文")
+        with patch("discord_bot.features.social_preview.threads_preview.asyncio.to_thread",
+                   new=AsyncMock(return_value=post)), \
+                patch("discord_bot.features.social_preview.sender.send_preview_as_author",
+                      new=AsyncMock(return_value=types.SimpleNamespace(id=100))) as send, \
+                patch.object(threads_preview, "cleanup_source_message", new_callable=AsyncMock), \
+                patch.object(failures, "forward_notify_to_channel", new_callable=AsyncMock) as notify:
+            message = source(url)
+            self.assertTrue(await threads_preview.handle_threads_in_message(message))
+        notify.assert_not_awaited()
+        message.reply.assert_not_awaited()
+        send.assert_awaited_once()
+
+    async def test_mistyped_post_code_prepare_exception_still_replies_fixed_text(self):
+        url = "https://www.threads.com/@demo/post/C7pvT4Tk0gFx"
+        with patch.object(threads_preview, "build_threads_preview",
+                          new=AsyncMock(side_effect=RuntimeError("boom"))), \
+                patch.object(failures, "forward_notify_to_channel", new_callable=AsyncMock) as notify, \
+                self.assertLogs("discord_digest_bot", level="WARNING"):
+            message = source(url)
+            self.assertFalse(await threads_preview.handle_threads_in_message(message))
+        self.assertEqual(message.reply.await_args.args[0], "||Threads預覽失敗 爛meta||")
+        self.assertIn("prepare_failed", notify.await_args.kwargs["error"])
+
     async def test_rate_limited_threads_page_reports_429_and_keeps_source(self):
-        url = "https://www.threads.com/@demo/post/Example_post_1"
+        url = "https://www.threads.com/@demo/post/C7pvT4Tk0gF"
         limited = ThreadsPost(url=url, preview_error="rate_limited",
                               debug={"requests_last_status": 429, "requests_attempts": 2,
                                      "requests_retry_after": 12, "requests_rate_limit_wait": 10})
@@ -248,7 +322,7 @@ class PreviewFailureTests(unittest.IsolatedAsyncioTestCase):
         cleanup.assert_not_awaited()
 
     async def test_cookie_redirect_diagnostics_reach_botlog_summary(self):
-        url = "https://www.threads.com/@demo/post/Example_post_1"
+        url = "https://www.threads.com/@demo/post/C7pvT4Tk0gF"
         failed = ThreadsPost(url=url, preview_error="cookie_fetch_failed",
                              debug={"cookie_status": 302, "cookie_redirect": "error_page",
                                     "anonymous_fallback": "no_content"})

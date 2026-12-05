@@ -28,6 +28,7 @@ import discord
 
 # 你已有的抓取器
 from .threads_fetch import fetch_threads_post
+from .threads_link_check import suspected_typo
 from .download import (
     MAX_IMAGE_DOWNLOAD_BYTES,
     download_bytes_limited,
@@ -209,6 +210,12 @@ async def build_threads_preview(
         http_status = post.debug.get("share_http_status")
         if http_status is None and error in PAGE_STATUS_ERRORS:
             http_status = post.debug.get("requests_last_status")
+        typo = suspected_typo(url, post)
+        if typo:
+            # The fetch already failed; the link check only changes the wording
+            # and keeps the original failure in the botlog summary.
+            diagnostics = {**typo, "fetch_error": error, **diagnostics}
+            error = "invalid_link"
         return PreviewResult(embed=embed, files=[], preview_error=error,
                              http_status=http_status, diagnostics=diagnostics or None)
 
@@ -306,7 +313,8 @@ async def handle_threads_in_message(
         if preview.preview_error:
             # 失敗只回覆固定文字並保留原訊息，讓 Discord 原生連結預覽仍可見。
             # 回傳 True：這則訊息已回應，不再交給其他平台處理。
-            await reply_preview_failure(message, platform="Threads", spoiler=use_spoiler)
+            await reply_preview_failure(message, platform="Threads", spoiler=use_spoiler,
+                                        reason=preview.preview_error)
             return True
         phase = "send"
         await _send_threads_preview(

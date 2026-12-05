@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import random
 import re
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
@@ -37,6 +38,7 @@ PLATFORM_DIAGNOSTICS = {
         "cookie_config_invalid": "Threads 登入備援設定格式不正確，請管理員檢查設定。",
         "cookie_fetch_failed": "Threads 登入備援抓取失敗，請稍後再試或直接開啟原連結。",
         "cookie_no_content": "Threads 登入備援仍無法取得這則貼文，請直接開啟原連結。",
+        "invalid_link": "抓取失敗，且連結疑似打錯（貼文代碼不合格式或短連結未導向貼文），已回覆提醒使用者檢查；請依 link_check／fetch_error 確認是否誤判。",
     },
     "Facebook": {
         "login_required": "Facebook 頁面要求登入或存取限制。",
@@ -79,7 +81,19 @@ def failure_reason(platform: str, reason: str | None) -> str | None:
     return reason if reason in PLATFORM_DIAGNOSTICS[platform] or reason in COMMON_DIAGNOSTICS else "unknown_error"
 
 
-def public_failure_message(platform: str) -> str:
+INVALID_LINK_MESSAGES = {
+    "Threads": (
+        "這個 Threads 連結怪怪的，是不是手滑多打了字？",
+        "Threads 說查無此文，連結是不是打錯了？再檢查一下吧",
+        "這串連結看起來不太對勁，麻煩再確認一次",
+    ),
+}
+
+
+def public_failure_message(platform: str, reason: str | None = None) -> str:
+    """Fixed public text; a suspected typo gets one of the platform's invalid-link lines."""
+    if reason == "invalid_link" and platform in INVALID_LINK_MESSAGES:
+        return random.choice(INVALID_LINK_MESSAGES[platform])
     return f"{platform}預覽失敗 爛meta"
 
 
@@ -144,8 +158,9 @@ async def notify_preview_failure(
         logger.error("%s preview failure notification failed: error_type=%s", platform, type(exc).__name__)
 
 
-async def reply_preview_failure(message, *, platform: str, spoiler: bool = False) -> None:
-    text = public_failure_message(platform)
+async def reply_preview_failure(message, *, platform: str, spoiler: bool = False,
+                                reason: str | None = None) -> None:
+    text = public_failure_message(platform, reason)
     try:
         await message.reply(f"||{text}||" if spoiler else text, mention_author=False,
                             allowed_mentions=discord.AllowedMentions.none())
