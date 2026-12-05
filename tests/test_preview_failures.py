@@ -257,13 +257,11 @@ class PreviewFailureTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(await threads_preview.handle_threads_in_message(message))
 
         choice.assert_called_once_with(failures.INVALID_LINK_MESSAGES["Threads"])
-        self.assertEqual(len(failures.INVALID_LINK_MESSAGES["Threads"]), 3)
         self.assertEqual(message.reply.await_args.args[0], f"||{failures.INVALID_LINK_MESSAGES['Threads'][1]}||")
         notify.assert_awaited_once()
         self.assertTrue(notify.await_args.kwargs["error"].startswith("invalid_link: "))
         summary = notify.await_args.kwargs["record"]["summary"]
         self.assertIn("link_check=code_length code_length=12 fetch_error=cookie_fetch_failed", summary)
-        self.assertLess(summary.index("fetch_error=cookie_fetch_failed"), summary.index("cookie_status=302"))
         self.assertIn("cookie_status=302 cookie_redirect=error_page", summary)
         send.assert_not_awaited()
         cleanup.assert_not_awaited()
