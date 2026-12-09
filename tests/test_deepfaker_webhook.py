@@ -17,10 +17,13 @@ class DeepFakerWebhookTests(unittest.IsolatedAsyncioTestCase):
         self.cog = fun_cog.FunCog(SimpleNamespace(user=SimpleNamespace(id=42)))
 
     @staticmethod
-    def hook(*, owner=42, has_token=True, kind=discord.WebhookType.incoming):
+    def hook(*, owner=42, has_token=True, kind=None):
         send = AsyncMock(side_effect=None if has_token else ValueError("Missing webhook token"))
-        return SimpleNamespace(name="DeepFaker", user=SimpleNamespace(id=owner), type=kind,
-                               token="test-marker" if has_token else None, send=send)
+        return SimpleNamespace(
+            name="DeepFaker", user=SimpleNamespace(id=owner),
+            type=discord.WebhookType.incoming if kind is None else kind,
+            token="test-marker" if has_token else None, send=send,
+        )
 
     async def test_reuses_only_a_sendable_hook_owned_by_this_bot(self):
         foreign_tokenless = self.hook(owner=43, has_token=False)

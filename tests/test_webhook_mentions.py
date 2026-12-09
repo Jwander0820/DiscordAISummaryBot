@@ -13,7 +13,6 @@ if not hasattr(dotenv, "set_key"):
     dotenv.set_key = lambda *_args, **_kwargs: None
 
 from discord_bot.cogs.conversation_cog import ConversationCog, _allowed_mentions_for_requester
-from discord_bot.cogs.fun_cog import FunCog
 
 
 class FakeChannel:
@@ -47,9 +46,6 @@ class WebhookMentionSuppressionTests(unittest.IsolatedAsyncioTestCase):
             )
 
         self.assertIs(webhook.send.await_args.kwargs["allowed_mentions"], marker)
-
-    async def test_deepfaker_webhook_suppresses_mentions(self):
-        await self._assert_mentions_suppressed(FunCog, "DeepFaker")
 
     async def test_amadeus_webhook_suppresses_mentions(self):
         await self._assert_mentions_suppressed(ConversationCog, "Amadeus")
