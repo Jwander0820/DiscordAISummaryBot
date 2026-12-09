@@ -27,7 +27,7 @@ class RenderTests(unittest.TestCase):
                                     "光速撞車", "最常被分享的貼文", "警察最忙日"])
         self.assertIn("🚓 **被出警王**\n**範例成員 — 1 次**\n本期最常與警察見面的人。", text)
         self.assertIn("📣 **分享王**\n**範例首發 — 5 次分享**", text)
-        self.assertIn("🌱 **釣了一條鯉魚王**\n**範例首發 — 引發別人 1 次重貼警報**\n"
+        self.assertIn("🎣 **釣了一條鯉魚王**\n**範例首發 — 引發別人 1 次重貼警報**\n"
                       "你先分享的內容，總有人忍不住再分享一次。", text)
         self.assertIn("📅 **警察最忙日**\n**10 月 1 日 — 一天出勤 1 次**\n本期超過一半的警報", text)
         self.assertIn("🧭 **跨區撞車王**\n" + NO_RECORD, text)

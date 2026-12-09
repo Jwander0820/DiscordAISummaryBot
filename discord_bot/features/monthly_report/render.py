@@ -109,7 +109,7 @@ def _sections(report: MonthlyReport, names: dict[str, str]) -> list[Section]:
         ["🧭 **跨區撞車王**", *winners(report.cross_channel, lambda n, t: f"{'各 ' if t else ''}{_count(n)} 次跨頻道警報")],
         ["換了一個頻道，還是遇見熟悉的警察。"]))
     sections.append(Section(
-        ["🌱 **釣了一條鯉魚王**", *winners(report.first_movers, lambda n, t: f"{'各' if t else ''}引發別人 {_count(n)} 次重貼警報")],
+        ["🎣 **釣了一條鯉魚王**", *winners(report.first_movers, lambda n, t: f"{'各' if t else ''}引發別人 {_count(n)} 次重貼警報")],
         ["你先分享的內容，總有人忍不住再分享一次。"]))
     if report.fastest:
         gap = report.fastest[0].seconds
