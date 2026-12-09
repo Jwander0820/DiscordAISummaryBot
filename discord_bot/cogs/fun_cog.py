@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 import random
@@ -13,12 +14,17 @@ from ..db.repository import summary_repository
 from ..db.worker import write_db
 from ..features.chat.records import build_summary_record
 from ..features.deepfaker.records import build_deepfaker_event
+from ..features.honeypot import honeypot_service
 from ..features.notifications.service import notification_service
 
 logger = logging.getLogger("discord_digest_bot")
 
 DEEPFAKER_FAILURE_NOTICE = os.getenv("DEEPFAKER_FAILURE_NOTICE", "抓到你了！炸彈魔！")
 DEEPFAKER_FAILURE_PROB = os.getenv("DEEPFAKER_FAILURE_PROB", 0.05)
+
+
+class DeepFakerWebhookUnavailable(RuntimeError):
+    """Discord did not return a usable webhook."""
 
 
 def _require_text_channel(interaction: discord.Interaction) -> discord.TextChannel | None:
@@ -34,6 +40,7 @@ class FunCog(commands.Cog):
 
     def __init__(self, bot: commands.Bot) -> None:
         self.bot = bot
+        self._webhook_lock = asyncio.Lock()
 
     @app_commands.command(name="測試d-mail", description="測試機器人連線狀態，應該不會改變世界線，應該啦...")
     async def send_test_dmail(self, interaction: discord.Interaction) -> None:
@@ -89,13 +96,21 @@ class FunCog(commands.Cog):
         if channel is None:
             await interaction.response.send_message("此指令僅能用於文字頻道", ephemeral=True)
             return
-
         trimmed_content = 內容.strip()
         if not trimmed_content:
             await interaction.response.send_message("請提供要偽裝發送的內容。", ephemeral=True)
             return
 
         await interaction.response.defer(ephemeral=True)
+        try:
+            settings = await honeypot_service.read(channel.guild.id)
+        except Exception as exc:
+            logger.warning("DeepFaker 無法確認誘捕設定 guild=%s (%s)", channel.guild.id, type(exc).__name__)
+            await interaction.followup.send("暫時無法確認誘捕設定，請稍後再試。", ephemeral=True)
+            return
+        if settings is not None and settings.enabled and settings.trap_channel_id == channel.id:
+            await interaction.followup.send("誘捕頻道不開放使用 DeepFaker。", ephemeral=True)
+            return
 
         failure_probability = float(DEEPFAKER_FAILURE_PROB)
         random_roll = random.random()
@@ -152,6 +167,11 @@ class FunCog(commands.Cog):
             logger.error("DeepFaker 需要 Manage Webhooks 權限才能發送訊息。")
             await interaction.followup.send("無法使用 DeepFaker，缺少建立或使用 Webhook 的權限。", ephemeral=True)
             return
+        except DeepFakerWebhookUnavailable:
+            await record_deepfaker_event("http_error")
+            logger.warning("DeepFaker webhook 建立後無法發送 channel=%s", channel.id)
+            await interaction.followup.send("DeepFaker 無法取得可發送的 Webhook，請稍後再試一次。", ephemeral=True)
+            return
         except discord.HTTPException as http_err:
             await record_deepfaker_event("http_error")
             logger.error("DeepFaker webhook 發送失敗: %s", http_err, exc_info=True)
@@ -198,10 +218,21 @@ class FunCog(commands.Cog):
         webhook_name: str,
     ) -> None:
         """Send content through a reusable webhook for impersonation features."""
-        webhooks = await channel.webhooks()
-        webhook = discord.utils.get(webhooks, name=webhook_name)
-        if webhook is None:
-            webhook = await channel.create_webhook(name=webhook_name)
+        bot_id = self.bot.user.id
+        async with self._webhook_lock:
+            webhooks = await channel.webhooks()
+            webhook = next((
+                hook for hook in webhooks
+                if hook.name == webhook_name
+                and hook.type is discord.WebhookType.incoming
+                and hook.user is not None
+                and hook.user.id == bot_id
+                and hook.token
+            ), None)
+            if webhook is None:
+                webhook = await channel.create_webhook(name=webhook_name)
+        if not webhook.token:
+            raise DeepFakerWebhookUnavailable()
         await webhook.send(
             content,
             username=username,

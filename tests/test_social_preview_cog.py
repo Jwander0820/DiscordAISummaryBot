@@ -18,6 +18,7 @@ class FakeMessage:
         self.content = content
         self.author = FakeAuthor(bot=bot_author)
         self.guild = types.SimpleNamespace(id=guild_id) if guild_id is not None else None
+        self.channel = types.SimpleNamespace(id=456)
 
 
 class SocialPreviewCogTests(unittest.IsolatedAsyncioTestCase):

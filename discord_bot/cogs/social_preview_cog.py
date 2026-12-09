@@ -7,6 +7,7 @@ import discord
 from discord.ext import commands
 
 from ..db.worker import run_db_call
+from ..features.honeypot import honeypot_service
 from ..features.social_preview.duplicate_patrol import register_preview_delete_button
 from ..features.social_preview.facebook_preview import extract_facebook_urls, handle_facebook_in_message
 from ..features.social_preview.instagram_preview import extract_instagram_urls, handle_instagram_in_message
@@ -40,6 +41,8 @@ class SocialPreviewCog(commands.Cog):
         這層只負責判斷是否要處理哪一種平台，實際 preview 組裝交給 feature layer。
         """
         if message.author.bot:
+            return
+        if message.guild is not None and honeypot_service.match(message.guild.id, message.channel.id):
             return
 
         content = message.content or ""

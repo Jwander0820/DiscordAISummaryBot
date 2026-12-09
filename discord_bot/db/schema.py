@@ -194,6 +194,13 @@ CREATE_SOCIAL_DUPLICATE_TABLES_SQL = (
     "CREATE INDEX IF NOT EXISTS idx_social_share_events_guild_time ON social_share_events (guild_id, occurred_at);",
 ) + CREATE_SOCIAL_PATROL_TABLES_SQL
 
+CREATE_HONEYPOT_SETTINGS_SQL = """CREATE TABLE IF NOT EXISTS guild_honeypot_settings (
+    guild_id TEXT PRIMARY KEY, trap_channel_id TEXT NOT NULL, notice_channel_id TEXT NOT NULL,
+    timeout_hours INTEGER NOT NULL CHECK (timeout_hours BETWEEN 1 AND 672),
+    enabled INTEGER NOT NULL, updated_by TEXT NOT NULL,
+    CHECK (trap_channel_id <> notice_channel_id)
+);"""
+
 MONTHLY_REPORT_RUN_STATUSES = ("pending", "sent", "empty", "failed", "unknown")
 
 CREATE_SOCIAL_MONTHLY_REPORT_TABLES_SQL = (

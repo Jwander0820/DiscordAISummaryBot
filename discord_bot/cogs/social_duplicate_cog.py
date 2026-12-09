@@ -8,6 +8,7 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 
+from ..features.honeypot import honeypot_service
 from ..features.social_preview.duplicate_service import social_duplicate_service
 from ..features.social_preview.duplicate_patrol import record_original_share
 from ..features.social_preview.x_links import extract_first_x_url
@@ -39,6 +40,8 @@ class SocialDuplicateCog(commands.Cog):
     async def on_message(self, message: discord.Message):
         if (message.author.bot or getattr(message, "webhook_id", None) is not None
                 or message.guild is None):
+            return
+        if honeypot_service.match(message.guild.id, message.channel.id):
             return
         shares = []
         for platform, label, extract in (("x", "X", extract_first_x_url),
