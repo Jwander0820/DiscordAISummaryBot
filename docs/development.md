@@ -4,9 +4,7 @@
 
 ## Discord 設定
 
-Bot 使用 Message Content Intent，應用程式也須開啟；邀請時包含 `bot` 與 `applications.commands`。依功能配置檢視頻道、讀取訊息歷史、傳送訊息、嵌入連結與附加檔案權限。Webhook 代發需管理 Webhook；清理使用者原始連結需管理訊息。缺少 Webhook 權限時社群預覽可由 bot 備援發送。
-
-`/社群預覽設定`、`/社群出警設定` 與 `/社群月報設定` 要求管理伺服器權限；月報頻道需要檢視頻道、傳送訊息與讀取訊息歷史。出警開關／天數與快取恢復見[社群預覽指南](social-preview.md#同頻道重複分享出警)，`/社群出警狀態` 可確認是否就緒。不要把 `WORLDLINE_ADMIN_IDS` 當成授權名單，它只影響世界線事件機率。
+安裝範圍、Message Content Intent、操作者權限及 Bot 的頻道權限，見[指令、權限與啟用方式](configuration.md#指令權限與啟用方式)。出警的快取恢復與跨頻道細節，見[社群預覽指南](social-preview.md#同頻道重複分享出警)。
 
 ## 指令與訊息範圍
 
@@ -33,6 +31,7 @@ Bot 使用 Message Content Intent，應用程式也須開啟；邀請時包含 `
 | `discord_bot/cogs/` | Discord 指令／事件入口 |
 | `discord_bot/features/chat/`、`summaries/` | 歷史訊息、prompt、摘要與紀錄協調 |
 | `discord_bot/features/notifications/`、`deepfaker/` | 通知派送及 DeepFaker 事件組裝 |
+| `discord_bot/features/honeypot.py`、`db/honeypot_repository.py` | 誘捕頻道設定、啟動載入與故障後恢復 |
 | `discord_bot/features/social_preview/` | 各平台抓取、Cookie、共用 Gallery／V2 view、發送與重複分享判定（含 X） |
 | `discord_bot/integrations/` | google-genai、local LLM、Gmail |
 | `discord_bot/features/monthly_report/` | 出警月報的月界、聚合、渲染、排程與 Discord 送達比對 |
@@ -43,7 +42,9 @@ Bot 使用 Message Content Intent，應用程式也須開啟；邀請時包含 `
 
 DB 層的 `health.py` 只收集去識別化故障／恢復事件；`features/notifications/database.py` 的單一 consumer 由 bot lifecycle 管理，等待 ready 後發送 botlog，關閉 bot 時取消。這條路徑不輪詢 DB、不呼叫 Gmail，也不把通知寫回 DB。
 
-摘要、DeepFaker 與 guild 預覽設定三個 repository 是同步程式，啟動後的呼叫一律經 `db/worker.py` 送進單一專用 thread，不在事件迴圈上執行；預設等待 10 秒（訊息路徑查預覽設定為 5 秒）。逾時只代表停止等待：排隊中尚未開始的呼叫會取消，已開始的會在背景跑完，所以寫入逾時視為「未確認」，不重送。Gmail 寄信與 Facebook 頁面解析同樣改在 thread 執行。出警與月報 repository 原本就在 worker 執行，不經這條路徑。
+摘要、DeepFaker、guild 預覽設定與誘捕設定的同步 DB 操作經 `db/worker.py` 送進單一專用 thread。預設等待 10 秒，自動預覽查設定最多等 5 秒。排隊中尚未開始的逾時呼叫會取消，已開始的可能在背景跑完，所以寫入逾時視為「未確認」，不立即重送。出警與月報各自用 `asyncio.to_thread()` 執行 DB 操作。Gmail 寄信與 Facebook 頁面解析也在事件迴圈外執行。
+
+`honeypot_cog.py` 在 Discord 端處理設定、Timeout 和通知。誘捕頻道比對使用記憶體中的生效設定，`/deepfaker` 發送前則直接查該伺服器的持久設定。DeepFaker 只重用目前 Bot 建立且可發送的同名 Incoming Webhook，讓正式版和測試版能在同一頻道各自運作。
 
 `social_report_cog.py` 每個程序啟動一個月報排程（只處理 DB 中已啟用的伺服器），並提供 `/社群月報設定`；聚合與渲染不依賴 Discord，送達與頻道比對放在 `monthly_report/delivery.py`。
 
@@ -92,6 +93,14 @@ Parser 或預覽變更時先跑對應回歸，例如：
 .\.venv\Scripts\python.exe -m unittest tests.test_monthly_report_periods tests.test_monthly_report_aggregation tests.test_monthly_report_render
 .\.venv\Scripts\python.exe -m unittest tests.test_monthly_report_repository tests.test_monthly_report_service tests.test_monthly_report_delivery
 ```
+
+誘捕禁言與 DeepFaker 的 focused tests：
+
+```powershell
+.\.venv\Scripts\python.exe -m unittest tests.test_honeypot tests.test_deepfaker_webhook tests.test_deepfaker_records tests.test_deepfaker_repository
+```
+
+修改真實 Discord SDK 測試時，也用完整 discovery 核對載入順序。若測試需要在子程序隔離執行，把依賴真實 SDK 的枚舉與物件建構留在測試執行時，避免其他測試先載入 stub 後在匯入階段出錯。
 
 部署腳本測試需要 Bash，透過 fake Docker 執行，不操作實際 Docker daemon。Windows 若誤選 WSL Bash，改用已安裝的 Git for Windows Bash；以此工作區的安裝路徑為例，僅在本次終端調整：
 

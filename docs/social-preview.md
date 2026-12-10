@@ -1,6 +1,6 @@
 # 社群連結預覽與重複分享出警
 
-Threads、Facebook、Instagram 共用 Components V2 卡片、Webhook 代發與刪除流程。所有設定名稱及預設值見[環境變數指南](configuration.md)，完整範本見 [`.env.example`](../.env.example)。
+Threads、Facebook、Instagram 共用 Components V2 卡片、Webhook 代發與刪除流程。先查[指令、權限與啟用方式](configuration.md#指令權限與啟用方式)，各平台環境變數和預設值見[社群預覽與出警設定](configuration.md#社群預覽與出警)。
 
 X／Twitter 與 YouTube 僅提供重複分享偵測，不接管預覽，詳見下方各平台說明。出警有獨立開關，見[同頻道重複分享出警](#同頻道重複分享出警)。
 
@@ -9,6 +9,8 @@ X／Twitter 與 YouTube 僅提供重複分享偵測，不接管預覽，詳見�
 三平台未設定 env 時皆預設關閉。管理者可用 `/社群預覽設定` 選平台與啟用／停用／預設；`/社群預覽狀態` 顯示目前生效值與來源。Guild override 優先於 env，即使 env 關閉仍可由管理者開啟。「預設」會清除 override，回到 env。
 
 設定存入 `guild_social_preview_settings`，即時生效且需持久資料庫。設定與狀態指令在 DB 無法讀寫或回應逾時時會明確提示，不把失敗報成正常的全域預設。自動預覽查詢設定最多等 5 秒；查不到或逾時時，該則訊息依 env 全域預設處理並在伺服器 log 留下紀錄。
+
+啟用中的誘捕頻道會略過社群預覽與重複分享出警，避免 Bot 轉貼觸發禁言的連結。[誘捕禁言啟用與驗收](configuration.md#誘捕禁言啟用與驗收)
 
 ## 卡片與媒體
 

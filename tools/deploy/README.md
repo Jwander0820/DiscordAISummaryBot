@@ -110,7 +110,7 @@ VPS_HOST 目前支援 IPv4 或 DNS 名稱。如果防火牆只放行你的 Windo
 
 ## 6. 推送 main 與驗收
 
-先完成前述設定，再由使用者提交並推送 .github/workflows/deploy.yml、tools/deploy/、tests/test_deploy_script.py、.gitattributes。其他既有改動請另外審查。此流程不自行執行 git commit 或 git push。
+首次部署先完成前述主機與 GitHub 設定，確認部署工作流程已在 `main`。日常更新使用同一流程。工作流程目前會在每次推送 `main` 時觸發，包括只改文件的提交。
 
 在 GitHub Actions 開啟 Test, build and deploy Bot：
 
@@ -127,7 +127,7 @@ VPS_HOST 目前支援 IPv4 或 DNS 名稱。如果防火牆只放行你的 Windo
 sudo docker ps --filter name=discord-summary-bot-bot-1 --format 'table {{.Names}}\t{{.Image}}\t{{.Status}}'
 ```
 
-再於 Discord 實測一個摘要／問答指令。容器健康檢查沿用 Compose，Flask /health 正常不代表 Discord Gateway 或 LLM 一定正常。腳本不會將 bot logs 或環境變數轉發到 GitHub。
+在 Actions 分別確認測試與部署工作成功，並核對 VPS 的 image 標籤包含預期 commit SHA。容器健康檢查沿用 Compose 的 Flask `/health`。Discord Gateway、指令同步與功能互動要另外驗收。若更新了指令，先查 Discord 裡的選項是否正確，再按實際改動做測試。[指令、權限與啟用方式](../../docs/configuration.md#指令權限與啟用方式)
 
 ## 更新與回退行為
 
