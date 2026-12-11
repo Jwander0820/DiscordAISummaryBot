@@ -2,6 +2,7 @@
 import asyncio
 import os
 from pathlib import Path
+import sqlite3
 import tempfile
 import threading
 import unittest
@@ -26,7 +27,7 @@ class ConsistencyTests(unittest.IsolatedAsyncioTestCase):
                     started, release = threading.Event(), threading.Event()
                     original = repo.insert if operation == "insert" else repo.delete_original_messages
 
-                    def blocked(*args):
+                    def blocked(*args, started=started, release=release, original=original):
                         started.set()
                         if not release.wait(5):
                             raise RuntimeError("test barrier timed out")
@@ -67,7 +68,7 @@ class ConsistencyTests(unittest.IsolatedAsyncioTestCase):
                     audit = service.patrol_repository.storage
                     await asyncio.to_thread(audit.execute, "SELECT 1")
                     self.assertIsNot(connection, audit.conn)
-                    with self.assertRaises(Exception):
+                    with self.assertRaises(sqlite3.OperationalError):
                         await asyncio.to_thread(audit.execute, "SELECT missing FROM missing_table")
                     self.assertIs(service.repository.conn, connection)
                     match = await service.register(event("101"))

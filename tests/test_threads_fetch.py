@@ -216,7 +216,7 @@ class ThreadsFetchTests(unittest.TestCase):
         url = "https://www.threads.com/@demo/post/abc"
         for wanted in build_candidate_urls(url):
             with self.subTest(wanted=wanted):
-                def respond(request_url, **_kwargs):
+                def respond(request_url, *, wanted=wanted, **_kwargs):
                     return SimpleNamespace(
                         status_code=200 if request_url == wanted else 403,
                         url=request_url,
@@ -249,7 +249,7 @@ class ThreadsFetchTests(unittest.TestCase):
         url = "https://www.threads.com/@demo/post/abc"
         for wanted in (UA_DESKTOP, UA_MOBILE, UA_INSTAGRAM):
             with self.subTest(user_agent=wanted):
-                def respond(request_url, *, headers, **_kwargs):
+                def respond(request_url, *, headers, wanted=wanted, **_kwargs):
                     success = headers["User-Agent"] == wanted
                     return SimpleNamespace(status_code=200 if success else 403, url=request_url,
                                            text="<html>post</html>" if success else "")

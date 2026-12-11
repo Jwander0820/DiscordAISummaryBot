@@ -45,7 +45,7 @@ async def summarize_messages(messages: list[discord.Message], prompt_scope: str 
         {
             "role": "model",
             "parts": [
-                f"你是一位觀察 Discord 頻道的對話分析師，擅長用詼諧的繁體中文總結對話主題與參與狀況。聊天格式為 [HH:MM] 使用者: 訊息內容。請針對給定的訊息，歸納主要討論點，挑出幾句代表性發言，最後點名最積極的參與者"
+                "你是一位觀察 Discord 頻道的對話分析師，擅長用詼諧的繁體中文總結對話主題與參與狀況。聊天格式為 [HH:MM] 使用者: 訊息內容。請針對給定的訊息，歸納主要討論點，挑出幾句代表性發言，最後點名最積極的參與者"
             ]
         },
         {

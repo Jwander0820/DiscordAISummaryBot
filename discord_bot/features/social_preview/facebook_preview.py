@@ -18,6 +18,7 @@ from .download import (
 from .fetch_gate import fetch_gate
 from .media_gallery import prepare_gallery
 from .sender import cleanup_source_message, log_preview_link, send_preview_group
+from .settings import delete_view_timeout_from_env
 from .duplicate_patrol import send_registered_preview
 from .text import extract_message_commentary
 from .failure_notifications import failure_reason, notify_preview_failure, public_failure_message, reply_preview_failure
@@ -29,22 +30,7 @@ from .facebook_fetch import (
 logger = logging.getLogger("discord_digest_bot")
 
 
-def _delete_view_timeout_from_env() -> Optional[float]:
-    """讀取預覽刪除按鈕的逾時秒數設定。"""
-    # >0: 秒數；<=0 或 none/off: 無逾時（同一個 bot 進程內不會自動消失）
-    raw = os.getenv("SOCIAL_PREVIEW_DELETE_TIMEOUT_SECONDS", "0").strip().lower()
-    if raw in {"none", "off", "disable", "disabled"}:
-        return None
-    try:
-        timeout = float(raw)
-    except ValueError:
-        return None
-    if timeout <= 0:
-        return None
-    return timeout
-
-
-DELETE_VIEW_TIMEOUT = _delete_view_timeout_from_env()
+DELETE_VIEW_TIMEOUT = delete_view_timeout_from_env()
 
 FACEBOOK_URL_RE = re.compile(
     r"https?://(?:(?:[a-z0-9-]+\.)*facebook\.com|(?:www\.)?fb\.com|(?:www\.)?fb\.watch)/[^\s<>()]+",

@@ -22,7 +22,7 @@ class PatrolPayloadTests(unittest.TestCase):
         path = MagicMock()
         path.is_file.return_value = True
         path.read_text.return_value = '{"channel_id":"111","guild_id":"222"}'
-        original = dict(zip(tool.KEYS, ("fake-token", "333", "444")))
+        original = dict(zip(tool.KEYS, ("fake-token", "333", "444"), strict=True))
         with patch.object(tool, "LOCAL_SETTINGS_PATH", path), \
                 patch.object(tool, "load_settings", side_effect=lambda: original.copy()), \
                 patch.object(tool, "send_demo", new_callable=MagicMock) as send, patch.object(tool.asyncio, "run"):

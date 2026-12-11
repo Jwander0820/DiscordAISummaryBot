@@ -186,7 +186,7 @@ class DuplicatePreviewIntegrationTests(unittest.IsolatedAsyncioTestCase):
                 embed.set_author(name="Example")
                 preview = preview_class(embed=embed, files=[])
                 sent = [SimpleNamespace(id=1200)]
-                async def send_group(*args, on_delivered, **kwargs):
+                async def send_group(*args, on_delivered, sent=sent, **kwargs):
                     await on_delivered(sent)
                     return sent
                 with patch.object(module, "send_preview_group", AsyncMock(side_effect=send_group)), \

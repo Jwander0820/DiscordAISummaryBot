@@ -7,9 +7,9 @@ import json
 from pathlib import Path
 
 try:
-    from .send_preview_test import API, KEYS, TestSendError, api_request, https_url, load_settings
+    from .send_preview_test import KEYS, TestSendError, api_request, https_url, load_settings
 except ImportError:
-    from send_preview_test import API, KEYS, TestSendError, api_request, https_url, load_settings
+    from send_preview_test import KEYS, TestSendError, api_request, https_url, load_settings
 
 NAME = "不看訊息警察"
 HOOK_NAME = "digest-patrol-layout-test"
@@ -107,7 +107,7 @@ async def send_demo(settings: dict, media: str, mention_user: str | None, avatar
                                          no_heading=no_heading, avatar_url=avatar_url,
                                          author_icon=layout == "author-icon", share_count=count,
                                          final_style=final_style)
-            jobs.extend((label, payload, count) for label, payload in zip(("V2", "Embed"), payloads)
+            jobs.extend((label, payload, count) for label, payload in zip(("V2", "Embed"), payloads, strict=True)
                         if layout == "both" or label.lower() == ("embed" if layout == "author-icon" else layout))
         route = f"/webhooks/{hook['id']}/{hook['token']}?wait=true&with_components=true"
         for label, payload, count in jobs:
@@ -163,7 +163,7 @@ def main(argv=None):
                                         no_heading=args.no_heading, avatar_url=args.avatar_url,
                                         author_icon=args.layout == "author-icon", share_count=count,
                                         final_style=args.final_style)
-            selected.extend(payload for label, payload in zip(("v2", "embed"), payloads)
+            selected.extend(payload for label, payload in zip(("v2", "embed"), payloads, strict=True)
                             if args.layout == "both" or label == ("embed" if args.layout == "author-icon" else args.layout))
         print(json.dumps(selected, ensure_ascii=False, indent=2))
         print("離線預覽；未讀 .env 或連線。")

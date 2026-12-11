@@ -64,10 +64,27 @@ X 原留言仍存在時，`platform` 使用 `x`、`post_key` 使用 status ID，
 
 ## 測試
 
+### 靜態與文件檢查
+
+開發用 Ruff 版本固定在 `requirements-dev.txt`。在現有虛擬環境安裝後執行：
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
+.\.venv\Scripts\python.exe -m ruff check --no-cache --ignore-noqa bot.py app.py discord_bot tests tools
+.\.venv\Scripts\python.exe tools/check_documentation.py
+```
+
+Ruff 檢查未使用或未定義的名稱、常見易錯寫法及無例外型別的捕捉，目標為 0 筆。文件檢查核對已載入 Cog 的指令、程式直接讀取的環境變數、範本欄位、資料表及公開文件的相對連結。由程式動態建立的名稱及實際權限仍須對照實作與測試。
+
+公開文件或其對應的指令、環境變數、資料表有變更時，推送前在本機執行文件一致性檢查並補好說明。直接推送 `main` 或在 `main` 手動觸發時，CI 先跑 Ruff，再由正式建置工作執行既有的完整離線驗證。[部署指南](../tools/deploy/README.md#6-推送-main-與驗收)
+
+### 離線測試
+
 Windows PowerShell 在專案根目錄執行：
 
 ```powershell
 $env:PYTHONUTF8='1'
+$env:PYTHON_DOTENV_DISABLED='1'
 .\.venv\Scripts\python.exe -m unittest discover -s tests -t .
 ```
 

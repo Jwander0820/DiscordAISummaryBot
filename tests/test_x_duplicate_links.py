@@ -65,5 +65,5 @@ class XIdentityTests(unittest.TestCase):
 
     def test_platform_key_remains_separate_from_other_social_identities(self):
         self.assertIsNone(post_identity("threads", CANONICAL))
-        other = f"https://x.com/example_user/status/2234567890123456789"
+        other = "https://x.com/example_user/status/2234567890123456789"
         self.assertNotEqual(x_post_identity(CANONICAL)[0], x_post_identity(other)[0])

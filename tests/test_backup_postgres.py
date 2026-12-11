@@ -259,7 +259,7 @@ class FullBackupFailureTests(unittest.TestCase):
                 output = Path(directory) / 'full.dump'
                 calls = []
 
-                def run(command, env):
+                def run(command, env, *, calls=calls, fail_at=fail_at):
                     calls.append(command)
                     if len(calls) == fail_at:
                         raise RuntimeError('simulated failure')

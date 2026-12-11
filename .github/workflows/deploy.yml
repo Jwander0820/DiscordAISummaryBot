@@ -13,7 +13,22 @@ permissions:
   contents: read
 
 jobs:
+  lint:
+    name: Ruff
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Check Python quality
+        run: |
+          python3 -m venv "$RUNNER_TEMP/project-quality"
+          "$RUNNER_TEMP/project-quality/bin/python" -m pip install --disable-pip-version-check -r requirements-dev.txt
+          "$RUNNER_TEMP/project-quality/bin/python" -m ruff check --no-cache --ignore-noqa bot.py app.py discord_bot tests tools
+
   build:
+    needs: lint
     if: github.ref == 'refs/heads/main' && github.repository == 'Jwander0820/DiscordAISummaryBot'
     runs-on: ubuntu-24.04
     timeout-minutes: 20

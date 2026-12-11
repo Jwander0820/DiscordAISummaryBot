@@ -166,7 +166,7 @@ class NotifyForwarderTests(unittest.IsolatedAsyncioTestCase):
             ))
         lines = channel.messages[0].splitlines()
         self.assertEqual(len(lines), 5)
-        for line, identifier in zip(lines[1:3], record.values()):
+        for line, identifier in zip(lines[1:3], record.values(), strict=True):
             self.assertEqual(line.count("`"), 2)
             label = line.split("`", 2)[1]
             self.assertLessEqual(len(label), 260)

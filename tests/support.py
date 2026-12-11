@@ -216,7 +216,8 @@ def reload_module(module_name: str):
 def isolated_discord_suite(module_name):
     """Run SDK-dependent tests in a child process when legacy tests installed a stub."""
     def load_tests(loader, suite, pattern):
-        if getattr(sys.modules.get("discord"), "__version__", None):
+        discord = sys.modules.get("discord")
+        if discord is None or getattr(discord, "__version__", None):
             return suite
 
         import os

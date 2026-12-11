@@ -26,7 +26,7 @@ class LostClaim(RuntimeError):
 def _run(row):
     if row is None:
         return None
-    run = dict(zip(RUN_COLUMNS, row))
+    run = dict(zip(RUN_COLUMNS, row, strict=True))
     run["pages"] = json.loads(run["pages_json"]) if run["pages_json"] else None
     run["message_ids"] = json.loads(run["message_ids_json"]) if run["message_ids_json"] else None
     return run

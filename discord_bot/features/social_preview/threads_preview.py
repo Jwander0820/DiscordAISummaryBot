@@ -17,7 +17,6 @@ from __future__ import annotations
 
 import re
 import asyncio
-import os
 from dataclasses import dataclass
 from typing import List, Optional
 from urllib.parse import urlparse, urlunparse
@@ -34,6 +33,7 @@ from .download import (
     download_bytes_limited,
 )
 from .sender import cleanup_source_message, log_preview_link, send_preview_group
+from .settings import delete_view_timeout_from_env
 from .duplicate_patrol import send_registered_preview
 from .media_gallery import prepare_gallery
 from .text import TextSpan, extract_message_commentary
@@ -52,22 +52,7 @@ THREADS_INVALID_POST_MESSAGE = public_failure_message("Threads")
 load_dotenv()
 
 
-def _delete_view_timeout_from_env() -> Optional[float]:
-    """讀取預覽刪除按鈕的逾時秒數設定。"""
-    # >0: 秒數；<=0 或 none/off: 無逾時（同一個 bot 進程內不會自動消失）
-    raw = os.getenv("SOCIAL_PREVIEW_DELETE_TIMEOUT_SECONDS", "0").strip().lower()
-    if raw in {"none", "off", "disable", "disabled"}:
-        return None
-    try:
-        timeout = float(raw)
-    except ValueError:
-        return None
-    if timeout <= 0:
-        return None
-    return timeout
-
-
-DELETE_VIEW_TIMEOUT = _delete_view_timeout_from_env()
+DELETE_VIEW_TIMEOUT = delete_view_timeout_from_env()
 
 @dataclass
 class PreviewResult:

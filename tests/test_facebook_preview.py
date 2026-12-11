@@ -21,7 +21,7 @@ from discord_bot.features.social_preview.facebook_preview import (
 )
 
 
-from discord_bot.features.social_preview.facebook_fetch import FacebookMedia, FacebookPostData
+from discord_bot.features.social_preview.facebook_fetch import FacebookPostData
 
 
 def post_data(title, description, images, videos, url, status=200):

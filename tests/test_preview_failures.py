@@ -41,7 +41,7 @@ class PreviewFailureTests(unittest.IsolatedAsyncioTestCase):
         for platform, key, module, model, url in CASES:
             cancelled = asyncio.Event()
 
-            async def stalled_notify(**kwargs):
+            async def stalled_notify(*, cancelled=cancelled, **kwargs):
                 try:
                     await asyncio.Event().wait()
                 finally:
@@ -69,7 +69,7 @@ class PreviewFailureTests(unittest.IsolatedAsyncioTestCase):
                 self.assertIn("TimeoutError", " ".join(logs.output))
 
     async def test_unexpected_prepare_error_is_private_for_every_platform(self):
-        for platform, key, module, model, url in CASES:
+        for platform, key, module, _model, url in CASES:
             with self.subTest(platform=platform), patch.object(
                 module, f"build_{key}_preview", new=AsyncMock(side_effect=RuntimeError("sessionid=private-marker"))
             ), patch("discord_bot.features.social_preview.sender.send_preview_as_author", new=AsyncMock(return_value=types.SimpleNamespace(id=100))) as send, \
@@ -127,7 +127,7 @@ class PreviewFailureTests(unittest.IsolatedAsyncioTestCase):
                 message.reply.assert_not_awaited()
 
     async def test_empty_content_and_unrenderable_media_reply_and_keep_source(self):
-        for platform, key, module, model, url in CASES:
+        for platform, key, module, _model, url in CASES:
             for media_fails in (False, True):
                 media_url = "https://scontent.xx.fbcdn.net/photo.jpg"
                 if platform == "Threads":

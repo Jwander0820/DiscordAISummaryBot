@@ -82,7 +82,7 @@ def database_connection(database_url, args):
                     break
             except OSError:
                 if time.monotonic() >= deadline:
-                    raise ValueError('SSH tunnel startup timed out; check SSH access.')
+                    raise ValueError('SSH tunnel startup timed out; check SSH access.') from None
                 time.sleep(0.1)
         parameters['hostaddr'] = '127.0.0.1'
         parameters.setdefault('host', 'localhost')

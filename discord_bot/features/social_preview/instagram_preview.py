@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import os
 import re
 from dataclasses import dataclass, field
 from time import perf_counter
@@ -18,6 +17,7 @@ from .media_gallery import prepare_gallery, select_media
 from .instagram_fetch import fetch_instagram_post, instagram_shortcode, normalize_instagram_url
 from .instagram_logging import elapsed_ms, log_event, new_trace_id
 from .sender import cleanup_source_message, log_preview_link, send_preview_group
+from .settings import delete_view_timeout_from_env
 from .duplicate_patrol import send_registered_preview
 from .text import extract_message_commentary
 from .failure_notifications import (
@@ -34,15 +34,7 @@ ERROR_MESSAGES = PLATFORM_DIAGNOSTICS["Instagram"]
 INSTAGRAM_INVALID_POST_MESSAGE = public_failure_message("Instagram")
 
 
-def _delete_view_timeout_from_env():
-    try:
-        seconds = float(os.environ.get("SOCIAL_PREVIEW_DELETE_TIMEOUT_SECONDS", "0"))
-        return seconds if seconds > 0 else None
-    except ValueError:
-        return None
-
-
-DELETE_VIEW_TIMEOUT = _delete_view_timeout_from_env()
+DELETE_VIEW_TIMEOUT = delete_view_timeout_from_env()
 
 
 @dataclass

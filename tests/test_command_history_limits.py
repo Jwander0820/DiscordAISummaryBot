@@ -3,6 +3,10 @@ import ast
 from pathlib import Path
 import unittest
 
+from tests.support import isolated_discord_suite
+
+load_tests = isolated_discord_suite(__name__)
+
 try:
     import discord
     from discord import app_commands

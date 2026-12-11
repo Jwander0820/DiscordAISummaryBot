@@ -114,10 +114,12 @@ VPS_HOST 目前支援 IPv4 或 DNS 名稱。如果防火牆只放行你的 Windo
 
 在 GitHub Actions 開啟 Test, build and deploy Bot：
 
-1. 建置 linux/amd64 image。
-2. 使用此 image 的依賴執行完整 unittest，掛載測試與 tools，禁用測試容器網路；沒有正式憑證。
-3. 成功才推送 ghcr.io/<owner>/discordaisummarybot:sha-<commit SHA>。
-4. 執行受限 SSH 命令 deploy <commit SHA>。
+1. Ruff 通過後，建置 linux/amd64 image。
+2. 用此 image 檢查 CA bundle、依賴及完整 unittest。測試容器禁用網路，沒有正式憑證。
+3. 成功才推送 `ghcr.io/<owner>/discordaisummarybot:sha-<commit SHA>`。
+4. 執行受限 SSH 命令 `deploy <commit SHA>`。
+
+推送前先在本機確認文件已隨改動更新。直接推送 `main` 或在 `main` 手動觸發，即啟動上述建置、回歸與部署流程。[本機靜態與文件檢查](../../docs/development.md#靜態與文件檢查)
 
 確認 GitHub Repository 的組織政策允許 Actions 發布 Package。第一次 image 若已由其他流程建立而權限不同，需要在 Package Settings → Manage Actions access 授權此 repo。
 

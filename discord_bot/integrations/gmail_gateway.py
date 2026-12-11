@@ -86,7 +86,7 @@ def generate_gmail_env_tokens(port: int = 8080, env_path: str = '.env') -> None:
         print(f"  GMAIL_REFRESH_TOKEN={refresh_token}")
         print(f"  GMAIL_REFRESH_TOKEN_ISSUED_AT={issued_at}\n")
     else:
-        print(f"  ⚠️ refresh_token 未更新（目前仍有效），跳過寫入\n")
+        print("  ⚠️ refresh_token 未更新（目前仍有效），跳過寫入\n")
 
 
 def extract_gmail_env_tokens() -> dict:

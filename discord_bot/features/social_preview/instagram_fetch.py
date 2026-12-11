@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable
 from html import unescape
 from dataclasses import dataclass, field
 from typing import Any, Optional

@@ -5,10 +5,19 @@ import unittest
 from unittest.mock import patch
 
 from discord_bot.db.social_preview_settings_repository import SocialPreviewSettingsRepository
-from discord_bot.features.social_preview.settings import SocialPreviewSettingsService
+from discord_bot.features.social_preview.settings import SocialPreviewSettingsService, delete_view_timeout_from_env
 
 
 class SocialPreviewSettingsTests(unittest.TestCase):
+    def test_delete_button_timeout_uses_only_positive_finite_seconds(self):
+        key = "SOCIAL_PREVIEW_DELETE_TIMEOUT_SECONDS"
+        with patch.dict(os.environ, {}, clear=True):
+            self.assertIsNone(delete_view_timeout_from_env())
+        for value, expected in ((" 1.5 ", 1.5), ("0", None), ("-1", None), ("", None),
+                                ("off", None), ("NaN", None), ("inf", None), ("1e999", None)):
+            with self.subTest(value=value), patch.dict(os.environ, {key: value}):
+                self.assertEqual(delete_view_timeout_from_env(), expected)
+
     def _make_service(self, sqlite_path):
         repository = SocialPreviewSettingsRepository()
         return SocialPreviewSettingsService(repository=repository), repository

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 import os
 from dataclasses import dataclass
 from typing import Optional
@@ -41,6 +42,15 @@ def env_platform_enabled(platform: str) -> bool:
     normalized = validate_platform(platform)
     raw = os.getenv(_PLATFORM_ENV_VARS[normalized], "0").strip().lower()
     return raw in {"1", "true", "yes", "on", "enabled"}
+
+
+def delete_view_timeout_from_env() -> float | None:
+    """Return a positive, finite timeout, or leave the delete button without an expiry."""
+    try:
+        seconds = float(os.getenv("SOCIAL_PREVIEW_DELETE_TIMEOUT_SECONDS", "0"))
+    except ValueError:
+        return None
+    return seconds if math.isfinite(seconds) and seconds > 0 else None
 
 
 class SocialPreviewSettingsService:

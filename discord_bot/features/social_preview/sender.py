@@ -225,7 +225,7 @@ async def send_preview_group(message: discord.Message, views: Sequence, *, on_de
             view.stop()
         for sent in sent_messages:
             _live_views.pop(sent.id, None)
-        rollback =asyncio.create_task(_rollback_preview_messages(message, sent_messages, on_deleted=on_deleted))
+        rollback = asyncio.create_task(_rollback_preview_messages(message, sent_messages, on_deleted=on_deleted))
         cancelled_during_cleanup = False
         while True:
             try:
@@ -237,7 +237,7 @@ async def send_preview_group(message: discord.Message, views: Sequence, *, on_de
                 # Keep awaiting the same cleanup task; do not repeat deletions.
                 cancelled_during_cleanup = True
         if cancelled_during_cleanup:
-            raise asyncio.CancelledError
+            raise asyncio.CancelledError from None
         raise
     else:
         return sent_messages

@@ -99,7 +99,7 @@ class SettingsTests(unittest.TestCase):
 
 class SendTests(unittest.IsolatedAsyncioTestCase):
     async def test_wrong_guild_never_posts(self):
-        settings = dict(zip(tool.KEYS, ("fake-token", "111", "222")))
+        settings = dict(zip(tool.KEYS, ("fake-token", "111", "222"), strict=True))
         request = AsyncMock(return_value={"guild_id": "333"})
         with patch("aiohttp.ClientSession") as factory, patch.object(tool, "api_request", request):
             factory.return_value.__aenter__.return_value = MagicMock()
@@ -109,7 +109,7 @@ class SendTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(request.await_args.args[1], "GET")
 
     async def test_one_post_and_safe_link(self):
-        settings = dict(zip(tool.KEYS, ("fake-token", "111", "222")))
+        settings = dict(zip(tool.KEYS, ("fake-token", "111", "222"), strict=True))
         request = AsyncMock(side_effect=[{"guild_id": "222"}, {"id": "444"}])
         payload = tool.build_payload("thumbnail", "https://example.com/a.gif", "測試", "如題", "https://example.com")
         with patch("aiohttp.ClientSession"), patch.object(tool, "api_request", request):
@@ -122,7 +122,7 @@ class SendTests(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn("fake-token", output.getvalue())
 
     async def test_attachment_uses_multipart(self):
-        settings = dict(zip(tool.KEYS, ("fake-token", "111", "222")))
+        settings = dict(zip(tool.KEYS, ("fake-token", "111", "222"), strict=True))
         request = AsyncMock(side_effect=[{"guild_id": "222"}, {"id": "444"}])
         with patch("aiohttp.ClientSession"), patch.object(tool, "api_request", request):
             with contextlib.redirect_stdout(io.StringIO()):
@@ -131,7 +131,7 @@ class SendTests(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn("json", request.await_args.kwargs)
 
     async def test_failed_post_not_retried(self):
-        settings = dict(zip(tool.KEYS, ("fake-token", "111", "222")))
+        settings = dict(zip(tool.KEYS, ("fake-token", "111", "222"), strict=True))
         request = AsyncMock(side_effect=[{"guild_id": "222"}, tool.TestSendError("Discord HTTP 500，已停止。")])
         with patch("aiohttp.ClientSession"), patch.object(tool, "api_request", request):
             with self.assertRaises(tool.TestSendError):

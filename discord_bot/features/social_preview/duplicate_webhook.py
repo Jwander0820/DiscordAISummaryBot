@@ -5,7 +5,7 @@ import logging
 
 import discord
 from .patrol_records import PatrolDelivery, delivered
-from .patrol_taunts import COUNT_TAUNTS, fixed_count_comment
+from .patrol_taunts import fixed_count_comment
 
 logger = logging.getLogger("discord_digest_bot")
 PATROL_NAME = "不看訊息警察"

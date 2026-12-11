@@ -7,7 +7,6 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
-import discord
 from tests.support import isolated_discord_suite
 from discord_bot.cogs import social_duplicate_cog, social_preview_cog
 from discord_bot.features.social_preview import duplicate_patrol as patrol
