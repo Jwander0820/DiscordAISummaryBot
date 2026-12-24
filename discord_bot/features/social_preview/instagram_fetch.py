@@ -6,7 +6,7 @@ from collections.abc import Iterable
 from html import unescape
 from dataclasses import dataclass, field
 from typing import Any, Optional
-from urllib.parse import urlparse, urlunparse
+from urllib.parse import parse_qs, urlparse, urlunparse
 
 try:
     from bs4 import BeautifulSoup
@@ -21,6 +21,9 @@ INSTAGRAM_POST_RE = re.compile(
     r"^https?://(?:www\.)?(?:instagram\.com|instagr\.am)/(p|reels?|tv)/([A-Za-z0-9_-]+)/?",
     re.IGNORECASE,
 )
+# Meta CDN crop directive: c<x>.<y>.<width>.<height>, in ``stp`` or an old-style path segment.
+CDN_CROP_RE = re.compile(r"(?:^|[/_])c\d+\.\d+\.\d+\.\d+a?(?:[/_]|$)")
+ASPECT_RATIO_TOLERANCE = 0.02
 
 DEFAULT_HEADERS = {
     "User-Agent": (
@@ -103,15 +106,23 @@ def fetch_instagram_post(url: str, *, trace_id: Optional[str] = None) -> Instagr
     return fetch_instagram_direct(normalize_instagram_url(url), trace_id=trace_id)
 
 
-def _api_headers(referer: str) -> dict[str, str]:
-    return {
+def _api_headers(referer: str, csrf_token: str = "") -> dict[str, str]:
+    """Headers of a same-origin web client call; without them a valid login gets an HTML error page."""
+    headers = {
         **DEFAULT_HEADERS,
         "Accept": "*/*",
         "X-IG-App-ID": IG_APP_ID,
         "X-ASBD-ID": "129477",
         "X-IG-WWW-Claim": "0",
+        "X-Requested-With": "XMLHttpRequest",
+        "Sec-Fetch-Site": "same-origin",
+        "Sec-Fetch-Mode": "cors",
+        "Sec-Fetch-Dest": "empty",
         "Referer": referer,
     }
+    if csrf_token:
+        headers["X-CSRFToken"] = csrf_token
+    return headers
 
 
 def _best_api_candidate(candidates: list[Any]) -> Optional[dict[str, Any]]:
@@ -125,10 +136,48 @@ def _best_api_candidate(candidates: list[Any]) -> Optional[dict[str, Any]]:
     return max(dict_candidates, key=_candidate_area)
 
 
-def _candidate_area(item: dict[str, Any]) -> int:
+def _best_image_url(candidates: Any, original_ratio: Optional[float]) -> Optional[str]:
+    """Prefer the whole picture: a square crop may have more pixels than a wide or tall original."""
+    if not isinstance(candidates, list):
+        return None
+    ranked = [
+        (_matches_ratio(item, original_ratio), not _is_cropped_image_url(url), _candidate_area(item), url)
+        for item in candidates
+        if isinstance(item, dict) and _is_http_url(url := str(item.get("url") or item.get("src") or ""))
+    ]
+    return max(ranked, key=lambda entry: entry[:3])[3] if ranked else None
+
+
+def _candidate_size(item: dict[str, Any]) -> tuple[int, int]:
     width = _safe_int(item.get("width")) or _safe_int(item.get("config_width")) or 0
     height = _safe_int(item.get("height")) or _safe_int(item.get("config_height")) or 0
+    return width, height
+
+
+def _candidate_area(item: dict[str, Any]) -> int:
+    width, height = _candidate_size(item)
     return width * height
+
+
+def _original_ratio(item: dict[str, Any]) -> Optional[float]:
+    dimensions = item.get("dimensions")
+    if not isinstance(dimensions, dict):
+        dimensions = {}
+    width = _safe_int(item.get("original_width")) or _safe_int(dimensions.get("width")) or 0
+    height = _safe_int(item.get("original_height")) or _safe_int(dimensions.get("height")) or 0
+    return width / height if width > 0 and height > 0 else None
+
+
+def _matches_ratio(item: dict[str, Any], original_ratio: Optional[float]) -> bool:
+    width, height = _candidate_size(item)
+    if original_ratio is None or width <= 0 or height <= 0:
+        return False
+    return abs(width / height / original_ratio - 1) <= ASPECT_RATIO_TOLERANCE
+
+
+def _is_cropped_image_url(url: str) -> bool:
+    parsed = urlparse(url)
+    return any(CDN_CROP_RE.search(value) for value in (parsed.path, *parse_qs(parsed.query).get("stp", [])))
 
 
 def _native_embed_proxy_url(url: str) -> str:
@@ -249,37 +298,18 @@ def _caption_from_embedded_node(item: dict[str, Any]) -> Optional[str]:
 
 
 def _embedded_image_urls(item: dict[str, Any]) -> list[str]:
-    urls: list[str] = []
-    display_resources = item.get("display_resources")
-    if isinstance(display_resources, list):
-        resources = [entry for entry in display_resources if isinstance(entry, dict)]
-        if resources:
-            best = _best_api_candidate(resources)
-            if best:
-                urls.append(best["url"] if "url" in best else best.get("src", ""))
-
-    display_url = item.get("display_url")
-    if isinstance(display_url, str):
-        urls.append(display_url)
-
-    for key in ("thumbnail_url", "thumbnail_src", "thumbnailUrl"):
-        value = item.get(key)
-        if isinstance(value, str):
-            urls.append(value)
-
-    thumbnail_resources = item.get("thumbnail_resources")
-    if isinstance(thumbnail_resources, list):
-        best = _best_api_candidate(thumbnail_resources)
-        if best:
-            urls.append(best["url"] if "url" in best else best.get("src", ""))
-
+    """List image URLs best first; callers use the first trusted one."""
+    ratio = _original_ratio(item)
     image_versions2 = item.get("image_versions2")
-    if isinstance(image_versions2, dict):
-        best = _best_api_candidate(image_versions2.get("candidates") or [])
-        if best:
-            urls.append(best["url"])
-
-    return [url for url in _dedupe_strings(urls) if _is_http_url(url)]
+    urls = [
+        _best_image_url(item.get("display_resources"), ratio),
+        item.get("display_url"),
+        _best_image_url(image_versions2.get("candidates") if isinstance(image_versions2, dict) else None, ratio),
+        # Thumbnails are often square crops, so they only serve posts without a full image.
+        *(item.get(key) for key in ("thumbnail_url", "thumbnail_src", "thumbnailUrl")),
+        _best_image_url(item.get("thumbnail_resources"), ratio),
+    ]
+    return [url for url in _dedupe_strings([url for url in urls if isinstance(url, str)]) if _is_http_url(url)]
 
 
 def _embedded_video_urls(item: dict[str, Any]) -> list[str]:
@@ -340,7 +370,9 @@ def _caption_from_description(description: Optional[str]) -> Optional[str]:
     if _looks_like_login_wall(text):
         return None
 
-    quoted = re.search(r'["“](.+?)["”]\s*$', text, re.DOTALL)
+    # Instagram may end the quoted caption with its own period: ``user on DATE : "caption".``
+    quoted = (re.search(r'["“](.+?)["”]\s*$', text, re.DOTALL)
+              or re.search(r':\s*["“](.+?)["”]\s*\.\s*$', text, re.DOTALL))
     if quoted:
         return quoted.group(1).strip()
 

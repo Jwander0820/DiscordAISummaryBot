@@ -174,7 +174,9 @@ FACEBOOK_COOKIE='在這裡貼上複製的整段 Cookie 值'
 
 ## Instagram 擷取與 Cookie 備援
 
-Instagram 優先自行抓取官方資料。先匿名讀取官方貼文頁；若只取得公開 OG 首圖或未取得完整媒體，且設定了 `INSTAGRAM_COOKIE`，優先追加一次同網域目標媒體 API 請求。匿名已取得完整輪播或 Reel 影片則不帶 Cookie。正文優先採用 `caption.text`，不把圖片替代描述當成貼文正文。
+Instagram 優先自行抓取官方資料。先匿名讀取官方貼文頁；若只取得公開 OG 首圖或未取得完整媒體，且設定了 `INSTAGRAM_COOKIE`，優先追加一次同網域目標媒體 API 請求。API 正常回應卻沒有目標貼文時，再讀一次登入後的貼文頁，使用頁面內嵌的網頁版查詢結果；登入失效、驗證挑戰、限流、私人或不存在的貼文不會追加這次請求。匿名已取得完整輪播或 Reel 影片則不帶 Cookie。正文優先採用 `caption.text`，不把圖片替代描述當成貼文正文。
+
+同一張圖有多種尺寸時，優先選與原圖比例相符、網址沒有裁切標記的版本，再比較解析度；縮圖欄位只在沒有完整圖片時使用。公開 OG 首圖可能是 Instagram 已裁成正方形的分享縮圖，而且只有一張；裁切參數受 CDN 簽章保護，無法從網址還原。未設定 `INSTAGRAM_COOKIE` 或 Cookie 請求失敗時，卡片因此可能只顯示首圖的局部。
 
 公開 Reel／TV 在官方頁面與已設定的 Cookie 都未取得影片時，才以 KKInstagram 作最後備援，最多一次無登入請求，僅接受可信 Meta CDN 的完整 MP4 直連；不向 Discord 貼第三方 embed 網址。已知私人、404、限流或沒有可用公開內容時不走第三方，也不猜測一般多圖貼文中缺失影片的位置。備援失敗仍保留公開文字與封面；完全沒有內容則回覆固定失敗文字並保留原訊息。留言、防雷、Webhook 代發、Bot 備援及整組刪除與其他平台一致。
 
@@ -185,7 +187,7 @@ Instagram 優先自行抓取官方資料。先匿名讀取官方貼文頁；若�
 3. 在 Request Headers 找到 `Cookie`，只複製值，貼入本機／部署環境的 `INSTAGRAM_COOKIE='完整 Cookie 值'`。不要包含 `Cookie:` 前綴，也不要使用 Response Headers 的 `Set-Cookie`。
 4. 本機重啟 bot；Docker env_file 需依部署指南重建。Instagram Cookie 與 Threads、Facebook 分開設定、分開保存，不互相代用。
 
-Cookie 只傳給 HTTPS `www.instagram.com` 的目標媒體 API，不跟隨轉址、不傳媒體 CDN 或第三方。登入回應須綁定原貼文 shortcode，且作者 `is_private=false` 才能轉發。Cookie 不保證所有貼文可取得；私人內容、驗證挑戰、限流及網站結構變動仍可能失敗。Log 出現 `checkpoint_required` 代表 Instagram 要求額外驗證，須先在瀏覽器完成 Instagram 驗證，再更新 Cookie；不會自動重試登入挑戰。
+Cookie 只傳給 HTTPS `www.instagram.com` 的目標媒體 API 與該則貼文頁，不跟隨轉址、不傳媒體 CDN 或第三方。登入回應須綁定原貼文 shortcode，且作者 `is_private=false` 才能轉發。Cookie 不保證所有貼文可取得；私人內容、驗證挑戰、限流及網站結構變動仍可能失敗。Log 出現 `checkpoint_required` 代表 Instagram 要求額外驗證，須先在瀏覽器完成 Instagram 驗證，再更新 Cookie；不會自動重試登入挑戰。
 
 可先檢查格式（不發請求），再明確執行一次登入擷取診斷：
 
@@ -215,8 +217,8 @@ Instagram 成功階段、完整成功摘要與 V2 發送成功的詳細診斷均
 
 | `event` | 觀察重點 |
 | --- | --- |
-| `fetch_stage` | `stage=anonymous/cookie/kkinstagram`、`http_status`、固定 `result`／`reason`、`elapsed_ms`、抓到的媒體數；可分辨 `checkpoint_required`、`rate_limited`、`timeout` 等原因。 |
-| `fallback` | 切換到 Cookie 或 KK 的原因，例如 `missing_video`；切換 KK 時附上 `cookie_result`。 |
+| `fetch_stage` | `stage=anonymous/cookie/cookie_page/kkinstagram`（`cookie` 為媒體 API，`cookie_page` 為登入後的貼文頁）、`http_status`、固定 `result`／`reason`、`elapsed_ms`、抓到的媒體數；可分辨 `checkpoint_required`、`rate_limited`、`timeout` 等原因。 |
+| `fallback` | 切換到 Cookie、登入後的貼文頁或 KK 的原因，例如 `missing_video`；切換 KK 時附上 `cookie_result`。 |
 | `fetch_complete` | 每次抓取一筆摘要；正常為 DEBUG、異常為 WARNING。記錄最終 `source`、`cookie_result`、`kk_result`、`outcome` 與總耗時。Reel 的 `images_only` 代表仍只有封面，不能算影片補抓成功。 |
 | `preview_prepared` | V2 準備結果、選入／保留／略過的媒體數、防雷及準備耗時（含抓取與圖片下載）；`outcome=error_reply` 表示改以固定文字回覆失敗、不送卡片。 |
 | `preview_delivery` | Discord V2 `result=sent/failed`、`phase`、頁數與該階段耗時；失敗記例外類型及可取得的 HTTP status／Discord error code，不記原始錯誤內容。 |

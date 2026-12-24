@@ -25,6 +25,8 @@ MAX_HTML_BYTES = 8 * 1024 * 1024
 MAX_PARSE_NODES = 100000
 MAX_ERROR_BYTES = 64 * 1024
 PUBLIC_HEADERS = {**DEFAULT_HEADERS, "User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Version/17.0 Mobile/15E148 Safari/604.1"}
+LOGIN_PAGE_HEADERS = {**DEFAULT_HEADERS, "Upgrade-Insecure-Requests": "1", "Sec-Fetch-Site": "none",
+                      "Sec-Fetch-Mode": "navigate", "Sec-Fetch-User": "?1", "Sec-Fetch-Dest": "document"}
 COOKIE_NAME = re.compile(r"[!#$%&'*+.^_`|~0-9A-Za-z-]+\Z")
 
 
@@ -112,8 +114,9 @@ def _target_node(payload, shortcode):
     return None
 
 
-def parse_instagram_page(url, html):
+def parse_instagram_page(url, html, *, authenticated=False):
     post = _post(url, "no_content")
+    unverified = None
     soup = _make_soup(html)
     for script in soup.find_all("script", attrs={"type": "application/json"}):
         raw = script.string or script.get_text()
@@ -123,8 +126,17 @@ def parse_instagram_page(url, html):
             node = _target_node(json.loads(raw), post.shortcode)
         except (ValueError, RecursionError):
             continue
-        if node is not None:
-            return _from_node(url, node)
+        if node is None:
+            continue
+        found = _from_node(url, node, authenticated=authenticated)
+        owner = node.get("user") or node.get("owner") or {}
+        if not authenticated or not found.preview_error or (isinstance(owner, dict) and owner.get("is_private") is True):
+            return found
+        # A login page repeats the post in partial records; one of them may still verify its owner.
+        unverified = unverified or found
+    if authenticated:
+        # OG tags seen while logged in do not prove that the post is public.
+        return unverified or post
     # Only the page's matching permalink may authorize its public OG fallback.
     canonical = _first_meta(soup, "og:url")
     if _url_code(canonical) != post.shortcode:
@@ -176,7 +188,12 @@ def _valid_cookie(value):
                (pair.strip().partition("=") for pair in value.split(";")))
 
 
-def _request_post(url, cookie="", *, persist_cookies=True, trace_id=None):
+def _cookie_value(header, name):
+    return next((value for key, _, value in (pair.strip().partition("=") for pair in header.split(";")) if key == name), "")
+
+
+def _request_post(url, cookie="", *, login_page=False, persist_cookies=True, trace_id=None):
+    """One bounded GET: the public page, or with a cookie the media API or the logged-in post page."""
     import requests
 
     result = _post(url, "fetch_failed")
@@ -197,12 +214,15 @@ def _request_post(url, cookie="", *, persist_cookies=True, trace_id=None):
         if cookie:
             if not _valid_cookie(cookie):
                 return fail("cookie_config_invalid")
-            media_id = instagram_media_id_from_shortcode(instagram_shortcode(url))
-            target = f"https://www.instagram.com/api/v1/media/{media_id}/info/"
+            if not login_page:
+                media_id = instagram_media_id_from_shortcode(instagram_shortcode(url))
+                target = f"https://www.instagram.com/api/v1/media/{media_id}/info/"
             snapshot = prepare_cookie("instagram", target, cookie, persist=persist_cookies)
             if not snapshot.header:
                 return fail("login_required")
-            headers = {**_api_headers(url), "Cookie": snapshot.header}
+            headers = dict(LOGIN_PAGE_HEADERS) if login_page else _api_headers(
+                url + "/", _cookie_value(snapshot.header, "csrftoken"))
+            headers["Cookie"] = snapshot.header
         with requests.Session() as session:
             session.trust_env = False
             response = session.get(target, headers=headers, timeout=REQUEST_TIMEOUT, allow_redirects=False, stream=True)
@@ -231,7 +251,10 @@ def _request_post(url, cookie="", *, persist_cookies=True, trace_id=None):
                     return result
                 body.extend(chunk)
             text = body.decode("utf-8", errors="replace")
-            result = parse_instagram_api(url, text) if snapshot else parse_instagram_page(url, text)
+            if snapshot and not login_page:
+                result = parse_instagram_api(url, text)
+            else:
+                result = parse_instagram_page(url, text, authenticated=snapshot is not None)
             if snapshot and not result.preview_error and (result.text or result.media):
                 raw = getattr(getattr(response, "raw", None), "headers", None)
                 save_response_cookies(snapshot, response_cookies(raw if raw is not None else response.headers))
@@ -250,7 +273,7 @@ def _request_post(url, cookie="", *, persist_cookies=True, trace_id=None):
             except Exception:
                 pass
         log_event("fetch_stage", trace_id=trace_id, shortcode=result.shortcode,
-                  stage="cookie" if cookie else "anonymous", http_status=status,
+                  stage=("cookie_page" if login_page else "cookie") if cookie else "anonymous", http_status=status,
                   result=result.preview_error or "success", reason=reason or result.preview_error or "content_found",
                   elapsed_ms=elapsed_ms(started), has_text=bool(result.text),
                   image_count=sum(m.type == "image" for m in result.media),
@@ -278,6 +301,10 @@ def fetch_instagram_direct(url, *, persist_cookies=True, trace_id=None):
             log_event("fallback", trace_id=trace_id, shortcode=result.shortcode, stage="cookie",
                       reason=anonymous.preview_error or ("missing_video" if single_video_post else "incomplete_metadata"))
             authenticated = _request_post(url, cookie, persist_cookies=persist_cookies, trace_id=trace_id)
+            if authenticated.preview_error == "no_content":
+                # The post page embeds the web client's own query result (PolarisPostRootQuery).
+                log_event("fallback", trace_id=trace_id, shortcode=result.shortcode, stage="cookie_page", reason="no_content")
+                authenticated = _request_post(url, cookie, login_page=True, persist_cookies=persist_cookies, trace_id=trace_id)
             cookie_result = authenticated.preview_error or "success"
             if authenticated.preview_error in {"private_or_unverified", "not_found", "rate_limited"}:
                 if authenticated.preview_error == "private_or_unverified" or anonymous.preview_error:

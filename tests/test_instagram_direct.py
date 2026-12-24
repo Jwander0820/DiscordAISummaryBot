@@ -94,6 +94,77 @@ class InstagramDirectTests(unittest.TestCase):
                 self.assertEqual(post.text, "api caption")
                 self.assertEqual([(m.type, m.url) for m in post.media], [("image", IMAGES[1]), ("video", video)])
 
+    def _single_image(self, **media):
+        """Return the image chosen for one post, checked through both the page and the login API."""
+        node = target(carousel_media=None, **media)
+        chosen = [[m.url for m in post.media] for post in (
+            direct.parse_instagram_page(URL, page(node)),
+            direct.parse_instagram_api(URL, json.dumps({"items": [node]})))]
+        self.assertEqual(chosen[0], chosen[1])
+        self.assertEqual(len(chosen[0]), 1)
+        return chosen[0][0]
+
+    def test_full_image_beats_larger_square_crop_by_original_ratio(self):
+        square = {"url": IMAGES[1], "width": 1080, "height": 1080}
+        for width, height, original in ((1080, 648, (2800, 1680)), (1440, 754, (1910, 1000)), (720, 1280, (1080, 1920))):
+            for size in ({"original_width": original[0], "original_height": original[1]},
+                         {"dimensions": {"width": original[0], "height": original[1]}}):
+                full = {"url": IMAGES[0], "width": width, "height": height}
+                small = {"url": IMAGES[2], "width": width // 4, "height": height // 4}
+                for candidates in ([full, small, square], [square, small, full]):
+                    with self.subTest(width=width, size=size, first=candidates[0]["url"]):
+                        self.assertEqual(self._single_image(image_versions2={"candidates": candidates}, **size), IMAGES[0])
+
+    def test_full_image_beats_larger_square_crop_by_url_marker(self):
+        full = "https://scontent.cdninstagram.com/v/full.jpg?stp=dst-jpg_e35_p1080x1080_tt6&oh=demo"
+        for crop in ("https://scontent.cdninstagram.com/v/crop.jpg?stp=c560.0.1680.1680a_dst-jpg_e35_s1080x1080_tt6&oh=demo",
+                     "https://scontent.cdninstagram.com/v/crop.jpg?stp=dst-jpg_c0.135.1080.1080a_e35&oh=demo",
+                     "https://scontent.cdninstagram.com/v/c0.135.1080.1080a/crop.jpg"):
+            with self.subTest(crop=crop, field="image_versions2"):
+                self.assertEqual(self._single_image(image_versions2={"candidates": [
+                    {"url": crop, "width": 1080, "height": 1080}, {"url": full, "width": 1080, "height": 648}]}), full)
+            with self.subTest(crop=crop, field="display_resources"):
+                self.assertEqual(self._single_image(display_resources=[
+                    {"src": crop, "config_width": 1080, "config_height": 1080},
+                    {"src": full, "config_width": 1080, "config_height": 648}]), full)
+
+    def test_largest_crop_is_kept_when_no_full_image_exists(self):
+        crops = [f"https://scontent.cdninstagram.com/v/crop-{n}.jpg?stp=c560.0.1680.1680a_dst-jpg_s{n}x{n}" for n in (640, 1080)]
+        self.assertEqual(self._single_image(original_width=2800, original_height=1680, image_versions2={"candidates": [
+            {"url": url, "width": size, "height": size} for url, size in zip(crops, (640, 1080), strict=True)]}), crops[1])
+
+    def test_carousel_children_use_their_own_original_ratio(self):
+        children = [{"original_width": w, "original_height": h, "image_versions2": {"candidates": [
+            {"url": IMAGES[i + 3], "width": 1080, "height": 1080}, {"url": IMAGES[i], "width": 1080, "height": height}]}}
+            for i, (w, h, height) in enumerate(((2800, 1680, 648), (1910, 1000, 565)))]
+        node = target(original_width=1080, original_height=1080, carousel_media=children)
+        post = direct.parse_instagram_api(URL, json.dumps({"items": [node]}))
+        self.assertEqual([m.url for m in post.media], IMAGES[:2])
+
+    def test_thumbnails_are_used_only_without_a_full_image(self):
+        full = {"image_versions2": {"candidates": [{"url": IMAGES[0], "width": 1080, "height": 1350}]}}
+        thumbnails = ({"thumbnail_url": IMAGES[1]}, {"thumbnail_src": IMAGES[1]}, {"thumbnailUrl": IMAGES[1]},
+                      {"thumbnail_resources": [{"src": IMAGES[1], "config_width": 640, "config_height": 640}]})
+        for thumbnail in thumbnails:
+            with self.subTest(thumbnail=thumbnail):
+                self.assertEqual(self._single_image(**full, **thumbnail), IMAGES[0])
+                self.assertEqual(self._single_image(display_url=None, **thumbnail), IMAGES[1])
+
+    def test_open_graph_caption_drops_wrapper_with_trailing_period(self):
+        cases = (
+            ("9 likes, 1 comments -  demo.user 於 January 1, 2026 : &quot;hello&quot;.", "hello"),
+            ("9 likes, 1 comments -  demo.user 於 January 1, 2026 : “hello”. ", "hello"),
+            ("9 likes, 1 comments - demo.user on January 1, 2026: &quot;first line\nsecond.&quot;. ", "first line\nsecond."),
+            ("9 likes, 1 comments - demo.user on January 1, 2026: &quot;say &quot;hi&quot;.&quot;.", 'say "hi".'),
+            ("9 likes, 1 comments - demo.user on January 1, 2026: &quot;hello.&quot;", "hello."),
+            ("Demo on Instagram: He said &quot;hi&quot;.", 'He said "hi".'),
+        )
+        for parser in (instagram_fetch.BeautifulSoup, None):
+            for description, expected in cases:
+                with self.subTest(parser=parser, description=description), patch.object(instagram_fetch, "BeautifulSoup", parser):
+                    html = f'<meta property="og:url" content="{URL}/"><meta property="og:description" content="{description}">'
+                    self.assertEqual(direct.parse_instagram_page(URL, html).text, expected)
+
     def test_real_caption_precedes_accessibility_description(self):
         caption = "台北RH🫵😍🫵\n\nTシャツ\nThe Rolling Stones\n\n📷\n@nishimaki_tkmi"
         for fields in ({"caption": {"text": caption}},
@@ -328,6 +399,74 @@ class InstagramDirectTests(unittest.TestCase):
         self.assertEqual(call.kwargs["headers"]["Cookie"], COOKIE)
         self.assertFalse(call.kwargs["allow_redirects"])
         self.assertTrue(call.kwargs["stream"])
+
+    def test_cookie_api_request_looks_like_the_web_client(self):
+        expected = {"X-CSRFToken": "synthetic-csrf", "X-Requested-With": "XMLHttpRequest", "Sec-Fetch-Site": "same-origin",
+                    "Sec-Fetch-Mode": "cors", "Sec-Fetch-Dest": "empty", "Referer": URL + "/"}
+        self.session.get.side_effect = [response(og_page()), response(json.dumps({"items": [target()]}))]
+        with patch.dict(os.environ, {"INSTAGRAM_COOKIE": COOKIE}):
+            direct.fetch_instagram_direct(URL)
+        anonymous, authenticated = [call.kwargs["headers"] for call in self.session.get.call_args_list]
+        self.assertEqual({key: authenticated.get(key) for key in expected}, expected)
+        self.assertNotIn("X-CSRFToken", anonymous)
+        self.session.get.side_effect = [response(json.dumps({"items": [target()]}))]
+        direct._request_post(URL, "sessionid=synthetic-ig", persist_cookies=False)
+        self.assertNotIn("X-CSRFToken", self.session.get.call_args.kwargs["headers"])
+
+    def test_login_page_supplies_post_when_api_returns_none(self):
+        # Instagram may answer the API with an HTTP 200 HTML error page even though the login is valid.
+        for api_reply in ("<!DOCTYPE html><html><title>Instagram</title></html>", json.dumps({"items": []})):
+            with self.subTest(api_reply=api_reply), patch.dict(os.environ, {"INSTAGRAM_COOKIE": COOKIE}):
+                self.session.get.reset_mock()
+                web_info = {"data": {"xdt_api__v1__media__shortcode__web_info": {"items": [target()]}}}
+                self.session.get.side_effect = [response(og_page()), response(api_reply), response(page(web_info))]
+                with self.assertLogs(direct.logger, level="DEBUG") as logs:
+                    post = direct.fetch_instagram_direct(URL)
+                self.assertEqual([m.url for m in post.media], IMAGES)
+                self.assertEqual((post.text, post.fetch_source, post.preview_error), ("target caption", "cookie", None))
+                self.assertEqual(self.session.get.call_count, 3)
+                call = self.session.get.call_args
+                self.assertEqual(call.args[0], URL + "/")
+                self.assertEqual(call.kwargs["headers"]["Cookie"], COOKIE)
+                self.assertFalse(call.kwargs["allow_redirects"])
+                events = [json.loads(r.getMessage().split(" ", 1)[1]) for r in logs.records]
+                self.assertEqual([(e["stage"], e["result"]) for e in events if e["event"] == "fetch_stage"],
+                                 [("anonymous", "success"), ("cookie", "no_content"), ("cookie_page", "success")])
+                self.assertEqual([e["cookie_result"] for e in events if e["event"] == "fetch_complete"], ["success"])
+                self.assertNotIn(COOKIE, " ".join(logs.output))
+
+    def test_login_page_is_not_requested_after_a_definite_api_answer(self):
+        replies = [lambda status=status: response(status=status) for status in (302, 400, 403, 404, 429, 500)]
+        replies += [lambda: response(json.dumps({"items": [target()]})),
+                    lambda: response(json.dumps({"items": [target(user={"is_private": True})]})),
+                    lambda: response(json.dumps({"status": "fail", "message": "checkpoint_required"}))]
+        for number, reply in enumerate(replies):
+            with self.subTest(number=number), patch.dict(os.environ, {"INSTAGRAM_COOKIE": COOKIE}):
+                self.session.get.reset_mock()
+                self.session.get.side_effect = [response(og_page()), reply()]
+                direct.fetch_instagram_direct(URL)
+                self.assertEqual(self.session.get.call_count, 2)
+
+    def test_login_page_must_verify_a_public_target_post(self):
+        other = "https://scontent.cdninstagram.com/login-only.jpg"
+        login_og = og_page().replace(IMAGES[0], other).replace("public caption", "login caption")
+        private, unknown = target(user={"is_private": True}), target(user={"username": "demo_user"})
+        cases = ((page(private), "private_or_unverified"), (page(unknown), "private_or_unverified"),
+                 (page(private) + page(target()), "private_or_unverified"), (page(unknown) + page(target()), None),
+                 (login_og, "no_content"), (page(target(code="OTHER")) + login_og, "no_content"))
+        for body, expected in cases:
+            with self.subTest(expected=expected, body=body[:80]), patch.dict(os.environ, {"INSTAGRAM_COOKIE": COOKIE}):
+                post = direct.parse_instagram_page(URL, body, authenticated=True)
+                self.assertEqual(post.preview_error, expected)
+                self.assertEqual(len(post.media), 0 if expected else 6)
+                self.session.get.side_effect = [response(og_page()), response("<html></html>"), response(body)]
+                fetched = direct.fetch_instagram_direct(URL)
+                self.assertNotIn(other, [m.url for m in fetched.media])
+                if expected == "no_content":
+                    self.assertEqual(([m.url for m in fetched.media], fetched.text, fetched.fetch_source),
+                                     (IMAGES[:1], "public caption", "anonymous"))
+                else:
+                    self.assertEqual(fetched.preview_error, expected)
 
     def test_only_instagram_seed_is_used(self):
         self.session.get.return_value = response(og_page())
